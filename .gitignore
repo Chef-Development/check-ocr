@@ -1,0 +1,13 @@
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+
+# Datasets, evaluation sets, scraped images, and weights never leave the training machine.
+data/
+models/
+runs/
+*.onnx
+*.gguf
+*.safetensors
+*.pt
