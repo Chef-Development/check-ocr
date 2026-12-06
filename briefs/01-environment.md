@@ -31,13 +31,14 @@ Show that LoRA fine-tuning of the chosen vision-language model runs on this mach
 
 2. **Smoke test.** Write `scripts/smoke_finetune.py`:
    - Load `Qwen/Qwen3.5-2B` in bf16 on the GPU. Freeze the vision tower. Attach a LoRA (rank 16) to the language model's attention projections.
+   - The model card says its Gated DeltaNet layers use fast kernels (`flash-linear-attention`, `causal-conv1d`) and fall back silently to slower, more memory-hungry operations without them. Try to install them for this GPU, spend no more than 20 minutes on it, and record which path the run used.
    - Make a toy task in code: 64 training images of random digit strings rendered with PIL at about 1024 by 448 pixels, each with the target `{"text": "<digits>"}`, and 8 held-out images.
    - Train 50 steps at batch size 1 or 2, then generate on the 8 held-out images.
    - Record the loss at steps 1, 25, and 50, peak GPU memory, seconds per training step, generation tokens per second, how many of the 8 outputs parse as JSON and match, and every ROCm or MIOpen warning.
    - It passes if all 50 steps finish without error, the loss falls, peak GPU memory stays under 14 GB, and generation works.
-   - If it fails for a reason specific to this GPU stack, try once more with `Qwen/Qwen3-VL-4B-Instruct` and record the error text of the first attempt. Do not try a third model.
+   - If plain PEFT fails for a reason specific to this GPU stack, try AMD's documented Unsloth route for Radeon under WSL once. If that fails too, try `Qwen/Qwen3-VL-2B-Instruct` once. Record the error text of each failed attempt and stop there.
 
-3. **Datasets.** While the smoke test runs, download into `data/raw/` from each dataset's official source: NIST Special Database 19, the CVL database, and GNHK. Read each license page first. IAM needs a registration; skip it and say so. Write `datasets.md` with one row per dataset: name, official URL, license as stated on its page, download size, and SHA-256 of each archive.
+3. **Datasets.** While the smoke test runs, download into `data/raw/` from each dataset's official source: NIST Special Database 19, the CVL database, CVL Digit Strings, and GNHK. Read each license page first. IAM needs a registration; skip it and say so. Write `datasets.md` with one row per dataset: name, official URL, license as stated on its page, download size, and SHA-256 of each archive.
 
 ## Output
 
