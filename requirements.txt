@@ -13,6 +13,9 @@
 #   HIP_ARCHITECTURES=gfx1201 ROCM_PATH=/opt/rocm-7.2.1 CAUSAL_CONV1D_FORCE_BUILD=TRUE \
 #     pip install --no-deps --no-build-isolation causal-conv1d==1.7.0
 #
+# Check generator (brief 03): OpenCV for the pen's distance transform and the camera's
+# perspective warp. Installed with --no-deps so numpy and torch stay as they are.
+#
 # Installed versions:
 torch==2.9.1+rocm7.2.1.lw.gitff65f5bc
 triton==3.5.1+rocm7.2.1.gita272dfa8
@@ -44,6 +47,7 @@ mdurl==0.1.2
 mpmath==1.3.0
 networkx==3.7
 numpy==2.5.5
+opencv-python-headless==5.1.0.95
 packaging==26.4
 peft==0.22.0
 pillow==13.0.0

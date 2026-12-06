@@ -9,11 +9,21 @@ Self-hosted check reader. A photo of a check goes in, structured fields come out
 | `briefs/` | One task brief per build session |
 | `reports/` | The report each session writes when it finishes |
 | `node/` | Inference layer: rule checks, the model call, and the demo page |
-| `checkgen/` | Check generator: handwriting index (`index.py`) and sealed writer splits (`splits.py`) |
+| `checkgen/` | Check generator: handwriting index (`index.py`), sealed writer splits (`splits.py`), and the synthetic check renderer (`render.py`, see below) |
 | `tests/` | Python tests, run with `python -m unittest` |
 | `scripts/` | GPU smoke and speed test (`smoke_finetune.py`) |
 | `datasets.md` | Source, license, and checksum of every dataset used |
 | `manifests.sha256` | Hash and size of each writer-split manifest (the manifests themselves stay private) |
+
+## Check generator
+
+```
+python -m checkgen.fonts fetch                      # once: fonts into data/fonts/, hash-checked
+python -m checkgen.render --set training --count 300 --out data/sets/sample
+python -m checkgen.review --src data/sets/sample --out runs/samples
+```
+
+A check is a pure function of the set, the unit's position in its manifest, the check's index in the unit, and the sealed seed. `--clean` skips the camera step. `node/test/fixtures/amounts.json` is regenerated with `python -m checkgen.amounts --fixture node/test/fixtures/amounts.json`.
 
 ## Data policy
 

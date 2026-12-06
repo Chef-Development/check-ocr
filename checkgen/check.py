@@ -1,0 +1,182 @@
+"""Make one check: a pure function of the seed, set, unit position and check index.
+
+Given the unit's handwriting (from its position in the manifest), the same
+inputs give the same image bytes and the same label. Each purpose draws from
+its own generator, so changing one choice does not shift the others.
+"""
+
+import dataclasses
+from dataclasses import dataclass
+
+import numpy as np
+
+from checkgen import camera, content as content_mod, form as form_mod, handwriting as hw, pen as pen_mod
+from checkgen import signature, templates
+from checkgen.seeding import rng
+
+TEXT_FIELDS = ["routing_number", "account_number", "check_number", "amount_numeric", "amount_written",
+               "date", "payee", "payer_name", "payer_address", "bank_name", "memo"]
+FIELDS = TEXT_FIELDS + ["signature_present"]
+HANDWRITTEN = ["amount_numeric", "amount_written", "date", "payee", "memo"]
+# Letter height per field, relative to the writer's usual height.
+FIELD_SIZE = {"amount_numeric": (1.0, 1.15), "amount_written": (0.85, 1.0), "date": (0.8, 0.95),
+              "payee": (0.9, 1.05), "memo": (0.75, 0.9)}
+BUSINESS_SHARE_PLAIN = 0.2
+FILL_LINE_SHARE = 0.3
+JITTER_PX = 4  # most a line's baseline moves from its zone's baseline
+
+
+def half_of(set_name: str) -> str:
+    return "training" if set_name == "training" else "evaluation"
+
+
+@dataclass
+class Check:
+    image: np.ndarray        # uint8 RGB
+    label: dict
+    drawn: dict              # field -> text actually drawn, for tests
+    encoded: bytes
+    extension: str
+
+
+def _r(seed, set_name, unit, index, purpose):
+    return rng(seed, "check", set_name, unit, index, purpose)
+
+
+def _box_of(segs, pad):
+    xs, ys = segs[..., 0], segs[..., 1]
+    return (float(xs.min() - pad), float(ys.min() - pad), float(xs.max() + pad), float(ys.max() + pad))
+
+
+def _write(line, zone, r, pad):
+    """Fit and place a line; pad is the pen's reach beyond the stroke centre."""
+    jitter = float(np.clip(r.normal(0, 2), -JITTER_PX, JITTER_PX))
+    xs, ys = hw.fit(line, zone.x1 - zone.x0, zone.max_ascent, zone.max_descent - pad - JITTER_PX)
+    slack = max(0.0, (zone.x1 - zone.x0) - line.width * xs)
+    x = zone.x0 + slack * float(r.uniform(0, 0.25))
+    return hw.placed(line, x, zone.baseline + jitter, xs, ys)
+
+
+def _fill_line(segs, zone, r):
+    """A stroke from the end of the written amount to the end of the line, as people draw."""
+    x0 = float(segs[..., 0].max()) + 12
+    if zone.x1 - x0 < 60:
+        return np.zeros((0, 2, 2), np.float32)
+    y = zone.baseline - float(r.uniform(5, 16))
+    t = np.linspace(x0, zone.x1 - 4, 16)
+    pts = np.c_[t, y + r.normal(0, 1.2, len(t)) + np.linspace(0, float(r.uniform(-6, 6)), len(t))]
+    return np.stack([pts[:-1], pts[1:]], axis=1).astype(np.float32)
+
+
+def make_check(seed: str, set_name: str, unit: int, index: int, hand, variant: str = "standard",
+               clean: bool = False) -> Check:
+    half = half_of(set_name)
+    plain = variant == "plain_paper"
+    r_layout = _r(seed, set_name, unit, index, "layout")
+    if plain:
+        fam = None
+        size = "business" if r_layout.random() < BUSINESS_SHARE_PLAIN else "personal"
+    else:
+        fam = templates.family(seed, half, int(r_layout.integers(templates.FAMILY_COUNTS[half])))
+        size = fam.size
+    c = content_mod.sample(_r(seed, set_name, unit, index, "content"), half, hand, size == "business", plain)
+    form = form_mod.draw_plain(r_layout, size) if plain else form_mod.draw_form(fam, c, seed)
+
+    style = hw.sample_style(rng(seed, "writer", set_name, unit))
+    pen = pen_mod.sample_pen(_r(seed, set_name, unit, index, "pen"))
+    r_hand = _r(seed, set_name, unit, index, "hand")
+
+    texts = {"amount_numeric": c.amount_numeric, "amount_written": c.amount_written, "date": c.date_text,
+             "payee": c.payee, "memo": c.memo}
+    drawn, boxes, strokes = dict(form.printed), {}, []
+    pad = pen.width_px / 2 + 1
+    for name in HANDWRITTEN:
+        text = texts[name]
+        if text is None:
+            continue
+        lo, hi = FIELD_SIZE[name]
+        s = dataclasses.replace(style, cap_px=style.cap_px * float(r_hand.uniform(lo, hi)))
+        if name == "memo" and c.memo_source == "cvl":
+            line = hw.compose_words(text, hand, s, r_hand)
+        elif name == "memo" and c.memo_source == "cvl_digits":
+            line = hw.compose_digit_string(text, hand, s, r_hand)
+        else:
+            line = hw.compose_print(text, hand, s, r_hand)
+        segs = _write(line, form.zones[name], r_hand, pad)
+        strokes.append(segs)
+        boxes[name] = _box_of(segs, pad)
+        drawn[name] = line.text
+        if name == "amount_written" and r_hand.random() < FILL_LINE_SHARE:
+            strokes.append(_fill_line(segs, form.zones[name], r_hand))
+    if c.signed:
+        z = form.zones["signature"]
+        width = (z.x1 - z.x0) * float(r_hand.uniform(0.5, 0.9))
+        height = min(z.max_ascent, style.cap_px * float(r_hand.uniform(1.4, 2.4)))
+        segs = signature.scribble(r_hand, width, height)
+        segs[..., 1] *= min(1.0, (z.max_descent - pad) / max(1.0, float(segs[..., 1].max())))
+        segs[..., 0] += z.x0 + float(r_hand.uniform(0, 0.3)) * (z.x1 - z.x0 - width)
+        segs[..., 1] += z.baseline
+        strokes.append(segs)
+        boxes["signature_present"] = _box_of(segs, pad)
+
+    img = form.image
+    h, w = img.shape[:2]
+    canvas = np.full((h * pen_mod.SS, w * pen_mod.SS), 255, np.uint8)
+    for segs in strokes:
+        pen_mod.draw_segments(canvas, segs)
+    pen_mod.apply_ink(img, pen_mod.ink_alpha(canvas, pen, _r(seed, set_name, unit, index, "ink")), pen)
+
+    if not plain:
+        boxes.update({k: form.boxes[k] for k in ("payer_name", "payer_address", "bank_name", "check_number")})
+        boxes["routing_number"] = form.boxes["micr:routing_number"]
+        boxes["account_number"] = form.boxes["micr:account_number"]
+        boxes["micr_line"] = form.boxes["micr:micr_line"]
+        drawn["routing_number"], drawn["account_number"] = c.routing, c.account
+    flat = np.clip(img * 255 + 0.5, 0, 255).astype(np.uint8)
+    corners = [(0, 0), (w, 0), (w, h), (0, h)]
+
+    if clean:
+        image, info, encoded, ext = flat, None, camera.png(flat), "png"
+        to_image = lambda pts: np.asarray(pts, np.float64)  # noqa: E731
+    else:
+        image, homography, info = camera.photograph(img, _r(seed, set_name, unit, index, "camera"))
+        encoded, ext = camera.jpeg(image, info["jpeg_quality"]), "jpg"
+        to_image = lambda pts: camera.map_points(pts, homography)  # noqa: E731
+
+    def quad(box):
+        x0, y0, x1, y1 = (min(max(v, 0), lim) for v, lim in zip(box, (w, h, w, h)))
+        return [[round(float(x), 1), round(float(y), 1)] for x, y in to_image([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])]
+
+    label = {
+        "routing_number": c.routing,
+        "account_number": c.account,
+        "check_number": c.check_number,
+        "amount_numeric": c.amount_numeric,
+        "amount_written": c.amount_written,
+        "date": c.date_text,
+        "payee": c.payee,
+        "payer_name": c.payer_name,
+        "payer_address": "\n".join(c.payer_address) if c.payer_address else None,
+        "bank_name": c.bank_name,
+        "memo": c.memo,
+        "signature_present": c.signed,
+        "amount_cents": c.amount.cents,
+        "date_iso": content_mod.iso(c.date),
+        "mismatch": c.amount.mismatch,
+        "geometry": {
+            "image_size": [int(image.shape[1]), int(image.shape[0])],
+            "corners": [[round(float(x), 1), round(float(y), 1)] for x, y in to_image(corners)],
+            "boxes": {k: (quad(boxes[k]) if k in boxes else None) for k in FIELDS + ["micr_line"]},
+        },
+        "style": {
+            "family": "plain_paper" if plain else f"{fam.half}-{fam.index:02d}",
+            "check_size": size,
+            "pen": pen.describe(),
+            "case": {k: c.cases.get(k) for k in ["amount_numeric", "amount_written", "date", "payee", "memo"]},
+            "memo_source": c.memo_source,
+            "mixed_case": c.mixed_case,
+        },
+        "camera": info,
+        "unit": {"set": set_name, "position": unit, "check": index},
+    }
+    return Check(image, label, drawn, encoded, ext)
