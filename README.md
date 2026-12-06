@@ -9,7 +9,11 @@ Self-hosted check reader. A photo of a check goes in, structured fields come out
 | `briefs/` | One task brief per build session |
 | `reports/` | The report each session writes when it finishes |
 | `node/` | Inference layer: rule checks, the model call, and the demo page |
+| `checkgen/` | Check generator: handwriting index (`index.py`) and sealed writer splits (`splits.py`) |
+| `tests/` | Python tests, run with `python -m unittest` |
+| `scripts/` | GPU smoke and speed test (`smoke_finetune.py`) |
 | `datasets.md` | Source, license, and checksum of every dataset used |
+| `manifests.sha256` | Hash and size of each writer-split manifest (the manifests themselves stay private) |
 
 ## Data policy
 

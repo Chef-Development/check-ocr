@@ -7,6 +7,12 @@
 # AMD wheel, from https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/ :
 #   torchvision-0.24.0+rocm7.2.1.gitb919bd0c-cp312-cp312-linux_x86_64.whl
 #
+# Fast path for Qwen3.5's linear-attention layers (brief 02). Install with --no-deps:
+#   pip install --no-deps einops==0.8.2 fla-core==0.6.1 flash-linear-attention==0.6.1
+# causal-conv1d has no ROCm wheel; build it from the PyPI source release, for this GPU:
+#   HIP_ARCHITECTURES=gfx1201 ROCM_PATH=/opt/rocm-7.2.1 CAUSAL_CONV1D_FORCE_BUILD=TRUE \
+#     pip install --no-deps --no-build-isolation causal-conv1d==1.7.0
+#
 # Installed versions:
 torch==2.9.1+rocm7.2.1.lw.gitff65f5bc
 triton==3.5.1+rocm7.2.1.gita272dfa8
@@ -15,10 +21,14 @@ accelerate==1.16.0
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
+causal-conv1d==1.7.0
 certifi==2026.11.20
 charset-normalizer==3.5.3
 click==8.5.1
+einops==0.8.2
 filelock==4.3.3
+fla-core==0.6.1
+flash-linear-attention==0.6.1
 fsspec==2026.9.0
 h11==0.16.0
 hf-xet==1.8.0

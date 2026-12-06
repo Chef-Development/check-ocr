@@ -1,0 +1,14 @@
+# SHA-256 of each writer-split manifest. The manifests stay on the training
+# machine (data/ is never committed); only their hashes and sizes are public.
+# NIST eligibility rule: either-case. CVL Digit Strings: training-only.
+# Writers per set: NIST SD19 (of which plain-paper) / CVL / CVL Digit Strings
+# holdout: 220 (20) / 60 / 0
+# test: 180 (0) / 50 / 0
+# development: 60 (5) / 20 / 0
+# calibration: 300 (0) / 30 / 0
+# training: 1536 (0) / 150 / 308
+c17cd7939b1e837c9d16b987be0ffe2a8488a40ec7ad8af18b659b82c5aab020  data/manifests/holdout.csv
+441b3fcdb3cb524c32d2698fdec5238f4a6720c7a6fe95ba547d75b590b63780  data/manifests/test.csv
+e94ec11b15698dcbfd47d11ca85237dad164ea7396b65503cf228e31a0d71197  data/manifests/development.csv
+e4218faf9e5ff858f0559753069d84d602df84ef53fd46454536a2b379dfdebb  data/manifests/calibration.csv
+3d1c5d46ab1e8faded21bde33ba6a1090f7d81797b7da4ac9795ba37364aefc9  data/manifests/training.csv

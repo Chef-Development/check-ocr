@@ -5,7 +5,10 @@ Usage:
 
 Writes results to runs/smoke/<model-name>/results.json and prints a summary.
 The test passes if all steps finish, the loss falls, peak GPU memory stays under 14 GB,
-and generation works.
+and generation works. It also times generation of exactly 150 new tokens (batch of 1,
+cache on), about the length of one check's output.
+
+On WSL2, set HSA_ENABLE_DXG_DETECTION=1 or torch will not see the GPU.
 """
 
 import argparse
@@ -28,6 +31,8 @@ from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 PROMPT = "Read the digits in the image. Answer with JSON only, in the form {\"text\": \"<digits>\"}."
 IMG_W, IMG_H = 1024, 448
 PEAK_MEM_LIMIT_GB = 14.0
+LONG_GEN_TOKENS = 150  # about one check's output
+LONG_GEN_RUNS = 3
 GPU_WARNING_PATTERN = re.compile(r"rocm|miopen|hip|amdgpu|hsa|triton", re.I)
 
 
@@ -108,6 +113,7 @@ def main():
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--run-suffix", default="", help="appended to the output folder name")
     args = ap.parse_args()
 
     caught = []
@@ -120,7 +126,7 @@ def main():
     warnings.showwarning = _record
     warnings.simplefilter("always")
 
-    out_dir = REPO / "runs" / "smoke" / args.model.replace("/", "__")
+    out_dir = REPO / "runs" / "smoke" / (args.model.replace("/", "__") + args.run_suffix)
     out_dir.mkdir(parents=True, exist_ok=True)
     result = {"model": args.model, "versions": {}, "status": "error"}
 
@@ -243,6 +249,37 @@ def main():
             "of": len(held_out),
             "samples": samples,
         }
+        # Fixed-length generation: exactly LONG_GEN_TOKENS new tokens, batch of 1, KV cache on.
+        # About the length of one check's output. EOS is suppressed until the length is reached.
+        runs = []
+        for image, _ in held_out[:LONG_GEN_RUNS]:
+            prompt = build_prompt(processor, image)
+            inputs = processor(text=[prompt], images=[image], return_tensors="pt").to(device)
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            with torch.no_grad():
+                gen = model.generate(
+                    **inputs,
+                    min_new_tokens=LONG_GEN_TOKENS,
+                    max_new_tokens=LONG_GEN_TOKENS,
+                    do_sample=False,
+                    use_cache=True,
+                )
+            torch.cuda.synchronize()
+            dt = time.perf_counter() - t0
+            n_new = int(gen.shape[1] - inputs["input_ids"].shape[1])
+            assert n_new == LONG_GEN_TOKENS, f"generated {n_new} tokens, expected {LONG_GEN_TOKENS}"
+            runs.append(dt)
+            print(f"  {LONG_GEN_TOKENS}-token generation: {dt:.2f}s ({n_new / dt:.2f} tok/s)")
+        result["generation_150"] = {
+            "new_tokens": LONG_GEN_TOKENS,
+            "batch_size": 1,
+            "use_cache": True,
+            "runs": len(runs),
+            "seconds_each": runs,
+            # wall time per call, including the prompt (image) prefill
+            "tokens_per_sec": LONG_GEN_TOKENS * len(runs) / sum(runs),
+        }
         result["peak_mem_gb_overall"] = torch.cuda.max_memory_allocated() / 1e9
 
         checks = {
@@ -265,6 +302,8 @@ def main():
     if "generation" in result:
         g = result["generation"]
         print(f"generation: {g['tokens_per_sec']:.1f} tok/s, json {g['json_parses']}/{g['of']}, match {g['exact_match']}/{g['of']}")
+    if "generation_150" in result:
+        print(f"150-token generation (batch 1, cache on): {result['generation_150']['tokens_per_sec']:.2f} tok/s")
     sys.exit(0 if result["status"] == "pass" else 1)
 
 
