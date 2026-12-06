@@ -1,0 +1,16 @@
+# Datasets
+
+Archives live under `data/raw/` on the training machine and are never committed. Hashes were computed on the downloaded files. Sizes are in decimal GB (bytes in parentheses).
+
+| Dataset | Official URL | License as stated on its page | Download size | SHA-256 of each archive |
+| --- | --- | --- | --- | --- |
+| NIST Special Database 19 (2nd edition, 2016) | https://www.nist.gov/srd/nist-special-database-19 (files at `https://s3.amazonaws.com/nist-srd/SD19/`) | The page states no license or terms of use for the data. It calls only the form-recognition software "a public domain release". The data is listed as a NIST Standard Reference Data product. | 3.03 GB across 5 archives (see below) | `by_class.zip` (1,031,576,378 B) `b387d65249b2d0ed429cf81967d4c40a9d01ca2f7bb3931c6a36d825bc22d411`<br>`by_field.zip` (540,793,335 B) `e59a6a535bef357219844bc5655e7c00d5c5d2ec45f6c2ecd9098df1f3f765c6`<br>`by_merge.zip` (542,733,164 B) `7ace4844efc4b868addff113477eb2da074650712791854b74742a34cad18010`<br>`by_write.zip` (568,113,446 B) `39958e28827eb0d7d54f7e4c31c6cc36689b38aa218a4fc1e810c5413e7a35b8`<br>`hsf_page.zip` (348,196,072 B) `bacd4b06c051004a5127016317ecb03485533e7c7751ffe745921aa356f93f0e` |
+| CVL database (writer retrieval, writer identification, word spotting) | https://cvl.tuwien.ac.at/research/cvl-databases/an-off-line-database-for-writer-retrieval-writer-identification-and-word-spotting/ (files at https://doi.org/10.5281/zenodo.1492267) | "This database may be used for non-commercial research purpose only." The page also says it is licensed under Creative Commons Attribution-NonCommercial 3.0 Unported. (The Zenodo record lists CC BY-NC 4.0.) | 5.43 GB across 2 archives | `cvl-database-1-1.zip` (4,216,852,947 B) `f4ff2a7cfb093007e2002639d8925f837557cc2f252e8353f4d04b99d8bcee9a`<br>`cvl-database-cropped-1-1.zip` (1,216,296,328 B) `b7e431dcfe3ea8e71b7df6a4da02548c97a78ceaec51b2d4cdf0f36b1f5bfe75` |
+| GNHK (GoodNotes Handwriting Kollection) | https://goodnotes.com/gnhk/ (code and terms: https://github.com/GoodNotes/GNHK-dataset) | "The GNHK dataset is free to download under a CC-BY-4.0 License." (from the GitHub README) | **Not downloaded.** See note. | none |
+| IAM Handwriting Database | https://fki.tic.unibe.ch/databases/iam-handwriting-database | Skipped: it needs a registration. | not downloaded | none |
+
+## Notes
+
+- **NIST SD19.** Only the five 2nd-edition archives were downloaded. The 1st edition (`1stEdition1995.zip`, 0.41 GB) is superseded and was skipped. NIST publishes MD5 lists per file inside each archive, not per archive, so the SHA-256 values above are our own. Each archive passes a zip integrity test.
+- **CVL.** The MD5 of each archive matches the value on the official Zenodo record (`9cf3cdcd177f1ff26ac5c085382e5b4f` and `924e33d914cf413944a9c499f433144a`). The non-commercial restriction matters if the finished product is sold or used commercially; see `reports/01-environment.md`.
+- **GNHK.** The license is clear, but the data could not be fetched from the official source. `goodnotes.com/gnhk/` now redirects to the Goodnotes home page, and the GitHub repository holds only the README, the license, and the paper. The page's 2023 archived copy links two Google Drive folders (`sagemaker` and `paper`); both are publicly reachable but list no files. No copy from an unofficial mirror was used.

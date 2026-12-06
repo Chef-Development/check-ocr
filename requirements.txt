@@ -1,0 +1,61 @@
+# Python 3.12. Install the three ROCm wheels first, with --no-deps, then the rest.
+# After every install, check that torch.__version__ still contains "rocm7.2.1".
+#
+# Local wheels (file names only; they are kept outside the repo):
+#   torch-2.9.1+rocm7.2.1.lw.gitff65f5bc-cp312-cp312-linux_x86_64.whl
+#   triton-3.5.1+rocm7.2.1.gita272dfa8-cp312-cp312-linux_x86_64.whl
+# AMD wheel, from https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/ :
+#   torchvision-0.24.0+rocm7.2.1.gitb919bd0c-cp312-cp312-linux_x86_64.whl
+#
+# Installed versions:
+torch==2.9.1+rocm7.2.1.lw.gitff65f5bc
+triton==3.5.1+rocm7.2.1.gita272dfa8
+torchvision==0.24.0+rocm7.2.1.gitb919bd0c
+accelerate==1.16.0
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+click==8.5.1
+filelock==4.3.3
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.0
+httpcore2==2.18.0
+httpx2==2.18.0
+huggingface_hub==2.6.0
+idna==3.21
+Jinja2==3.1.6
+kernels==0.19.1
+markdown-it-py==4.3.0
+MarkupSafe==3.0.4
+mdurl==0.1.2
+mpmath==1.3.0
+networkx==3.7
+numpy==2.5.5
+packaging==26.4
+peft==0.22.0
+pillow==13.0.0
+psutil==7.2.2
+pydantic==2.14.4
+pydantic_core==2.50.5
+Pygments==2.21.0
+PySocks==1.7.1
+PyYAML==6.0.4
+regex==2026.12.6
+requests==2.34.2
+rich==15.0.0
+safetensors==0.8.0
+setuptools==84.2.1
+shellingham==1.5.4
+sympy==1.14.0
+tokenizers==0.23.3
+tomlkit==0.15.3
+tqdm==4.70.1
+transformers==5.26.0
+truststore==0.10.5
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+urllib3==2.8.0
