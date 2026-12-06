@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check reader</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --fg: #1b1b1f; --muted: #6b6b76; --line: #dcdce2; --bg: #f6f6f8; --card: #fff;
+    --ok: #1a7f37; --ok-bg: #e6f4ea; --warn: #9a4b00; --warn-bg: #fff1dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #ececf1; --muted: #9a9aa6; --line: #33333b; --bg: #111114; --card: #1b1b20;
+      --ok: #56d37c; --ok-bg: #12301c; --warn: #ffb866; --warn-bg: #3a2608;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .muted { color: var(--muted); margin: 0 0 20px; }
+  #drop {
+    display: block; padding: 28px 20px; text-align: center; cursor: pointer;
+    background: var(--card); border: 2px dashed var(--line); border-radius: 12px;
+  }
+  #drop.over, #drop:focus-within { border-color: var(--fg); }
+  #preview { display: block; width: 100%; margin-top: 20px; border: 1px solid var(--line); border-radius: 12px; }
+  #status { margin: 16px 0 0; }
+  #verdict { margin-top: 20px; padding: 14px 16px; border-radius: 12px; font-weight: 600; }
+  #verdict.pass { background: var(--ok-bg); color: var(--ok); }
+  #verdict.review { background: var(--warn-bg); color: var(--warn); }
+  #verdict small { display: block; font-weight: 400; }
+  table { width: 100%; margin-top: 16px; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { padding: 10px 14px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
+  tr:first-child th, tr:first-child td { border-top: 0; }
+  th { width: 34%; font-weight: 500; color: var(--muted); }
+  td { overflow-wrap: anywhere; }
+  td.empty { color: var(--muted); }
+  td small { display: block; color: var(--warn); }
+</style>
+
+<main>
+  <h1>Check reader</h1>
+  <p class="muted">Runs on this machine; the image is not sent anywhere else. Baseline model, not yet trained on checks.</p>
+
+  <label id="drop">
+    Drop a check photo here, or click to choose one
+    <input id="file" type="file" accept="image/*" hidden>
+  </label>
+  <img id="preview" alt="Uploaded check" hidden>
+  <p id="status" class="muted" role="status"></p>
+  <div id="verdict" hidden></div>
+  <table id="fields" hidden><tbody></tbody></table>
+</main>
+
+<script>
+  const LABELS = {
+    routing_number: 'Routing number', account_number: 'Account number', check_number: 'Check number',
+    amount_numeric: 'Amount in figures', amount_written: 'Amount in words', date: 'Date', payee: 'Pay to',
+    payer_name: 'Payer', payer_address: 'Payer address', bank_name: 'Bank', memo: 'Memo',
+    signature_present: 'Signature',
+  };
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text, className: className ?? '' });
+
+  async function toJpeg(file, longSide = 1600) {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, longSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = Object.assign(document.createElement('canvas'), {
+      width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale),
+    });
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.9);
+  }
+
+  function render({ fields, decision, issues, amount_cents, seconds }) {
+    const reasons = new Map(issues.map((i) => [i.field, i.reason]));
+    const verdict = $('verdict');
+    verdict.className = decision;
+    verdict.replaceChildren(
+      decision === 'pass' ? 'Rules passed' : 'Needs review',
+      el('small', decision === 'pass'
+        ? 'Routing checksum, amount agreement, date, payee and signature all check out.'
+        : issues.map((i) => `${LABELS[i.field] ?? 'Amount'}: ${i.reason}`).join(' · ')),
+    );
+    verdict.hidden = false;
+
+    const rows = Object.entries(LABELS).map(([name, label]) => {
+      const value = fields[name];
+      const shown = name === 'signature_present' ? (value ? 'Present' : 'Not found') : value;
+      const cell = el('td', shown ?? 'Not found', shown == null ? 'empty' : '');
+      const reason = reasons.get(name) ?? (name.startsWith('amount_') ? reasons.get('amount') : undefined);
+      if (reason) cell.append(el('small', reason));
+      const row = document.createElement('tr');
+      row.append(el('th', label), cell);
+      return row;
+    });
+    $('fields').tBodies[0].replaceChildren(...rows);
+    $('fields').hidden = false;
+
+    const amount = amount_cents == null ? '' : ` Amount: $${(amount_cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}.`;
+    $('status').textContent = `Read in ${seconds.toFixed(1)} seconds.${amount}`;
+  }
+
+  async function read(file) {
+    if (!file) return;
+    $('verdict').hidden = $('fields').hidden = true;
+    $('status').textContent = 'Reading the check…';
+    try {
+      const image = await toJpeg(file);
+      $('preview').src = image;
+      $('preview').hidden = false;
+      const res = await fetch('/api/extract', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      render(body);
+    } catch (err) {
+      $('status').textContent = `Could not read the check: ${err.message}`;
+    }
+  }
+
+  const drop = $('drop');
+  $('file').addEventListener('change', (e) => read(e.target.files[0]));
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); read(e.dataTransfer.files[0]); });
+</script>
+</html>
