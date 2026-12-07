@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { review } from './rules.js';
 
 const TEXT_FIELDS = [
@@ -14,11 +15,8 @@ export const SCHEMA = {
   },
   required: [...TEXT_FIELDS, 'signature_present'],
 };
-export const PROMPT =
-  'Read this check and return its fields as JSON. Copy text exactly as it appears. ' +
-  'Use null for any field that is absent or unreadable; never guess. ' +
-  'routing_number, account_number and check_number are digits only, read from the line of numbers along the bottom edge. ' +
-  'amount_numeric is the amount in figures. amount_written is the amount in words.';
+// Training reads the same file, so the model is served the prompts it was trained on.
+export const PROMPTS = JSON.parse(readFileSync(new URL('./prompts.json', import.meta.url), 'utf8'));
 
 // The demo server and the evaluation tool both read checks through this one function.
 export function createReader({ modelUrl, model, timeoutMs = 120_000 }) {
@@ -36,7 +34,7 @@ export function createReader({ modelUrl, model, timeoutMs = 120_000 }) {
         response_format: { type: 'json_schema', json_schema: { name: 'check', strict: true, schema: SCHEMA } },
         messages: [{
           role: 'user',
-          content: [{ type: 'image_url', image_url: { url: image } }, { type: 'text', text: PROMPT }],
+          content: [{ type: 'image_url', image_url: { url: image } }, { type: 'text', text: PROMPTS.full }],
         }],
       }),
     });

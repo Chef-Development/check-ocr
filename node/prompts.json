@@ -1,0 +1,5 @@
+{
+  "full": "Read this check and return its fields as JSON. Copy text exactly as it appears. Use null for any field that is absent or unreadable; never guess. routing_number, account_number and check_number are digits only, read from the line of numbers along the bottom edge. amount_numeric is the amount in figures. amount_written is the amount in words.",
+  "amount_numeric": "Read only the amount written in figures on this check, next to the dollar sign. Copy it exactly as it appears. Return JSON with one field, amount_numeric, or null if it is absent or unreadable. Do not use the amount written in words.",
+  "amount_written": "Read only the amount written in words on this check. Copy it exactly as it appears. Return JSON with one field, amount_written, or null if it is absent or unreadable. Do not use the amount written in figures."
+}
