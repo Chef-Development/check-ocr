@@ -162,3 +162,13 @@ def iso_date(value, today=None):
         return _dt.date(year, m, d).isoformat()
     except ValueError:
         return None
+
+
+def routing_valid(routing):
+    """Port of routingValid: nine digits, an assigned Federal Reserve prefix, and the ABA check digit."""
+    if not isinstance(routing, str) or not re.fullmatch(r"[0-9]{9}", routing) or routing == "000000000":
+        return False
+    prefix = int(routing[:2])
+    assigned = prefix <= 12 or 21 <= prefix <= 32 or 61 <= prefix <= 72 or prefix == 80
+    d = [int(c) for c in routing]
+    return assigned and (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + d[2] + d[5] + d[8]) % 10 == 0

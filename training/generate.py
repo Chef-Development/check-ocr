@@ -7,7 +7,12 @@ Steps, batch by batch:
 - full: the whole photo with the full prompt (mode A is this step alone);
 - locate: the whole photo with the locate prompt (mode B);
 - B:<crop task>: the three crops cut from the model's own boxes (mode B);
-- C:<crop task>: the three crops cut from the label's boxes (mode C, development only).
+- C:<crop task>: the three crops cut from the label's boxes (mode C, development only);
+- D (brief 07, the fixed reading): D:orient decides from the locate boxes whether the photo is
+  upside down (reading.upside_down). A turned photo is read again from the start, D:full and
+  D:locate, on the photo turned by 180 degrees. D:<crop task> then cuts the three crops from the
+  upright photo, each amount crop kept clear of the model's box for the other amount
+  (reading.reading_rects).
 A crop is cut with crops.reading_rect and scaled with crops.cut, the rule training used. A reading
 that repeats itself is stopped (reading.repeats). One JSON line per check and step goes to
 runs/06/generate/<model>/<set>.jsonl; reading.merge puts the steps together when scoring.
@@ -20,6 +25,7 @@ import time
 from pathlib import Path
 
 import torch
+from PIL import Image
 
 from training import crops, examples, images, reading, sets
 from training.model import MODELS, REPO, check_gpu, load_model, load_processor, pad_id
@@ -86,7 +92,7 @@ def main():
     ap.add_argument("--model", choices=sorted(MODELS), default="qwen3-vl-2b")
     ap.add_argument("--adapter", help="adapter folder (default models/06/<model>/adapter)")
     ap.add_argument("--set", choices=("development", "probes"), required=True)
-    ap.add_argument("--modes", default="ABC", help="any of A, B, C (A is always run: B and C build on it)")
+    ap.add_argument("--modes", default="ABC", help="any of A, B, C, D (A is always run: the others build on it)")
     ap.add_argument("--subset", default="all", help="all, one-per-unit or firstN")
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--out", help="output file (default runs/06/generate/<model>/<set>.jsonl)")
@@ -114,8 +120,11 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     run = generator(model, processor, gen_config, stop_ids)
 
-    def crop_step(f, tag, batch, photos, rects):
-        """Read the three crops of each check in the batch, from the given pixel rectangles."""
+    def crop_step(f, tag, batch, photos, rects, extra=None):
+        """Read the three crops of each check in the batch, from the given pixel rectangles.
+
+        extra: {check id: {locate key: dict}} added to that crop's record.
+        """
         for task, (key, _) in crops.CROP_TASKS.items():
             todo = [(r, crops.cut(photos[r["id"]], rects[r["id"]][key])) for r in batch if rects[r["id"]][key] is not None]
             todo = [(r, c) for r, c in todo if c is not None]
@@ -126,6 +135,8 @@ def main():
             for r in batch:
                 rect = rects[r["id"]][key]
                 rec = {"id": r["id"], "step": f"{tag}:{task}", "rect": None if rect is None else [round(v, 1) for v in rect]}
+                if extra is not None:
+                    rec.update(extra[r["id"]].get(key, {}))
                 if r["id"] in answered:
                     (text, n, cut, rep), size, sec = answered[r["id"]]
                     rec.update(output=text, tokens=n, cut_off=cut, repeated=rep, seconds=sec, crop_size=list(size),
@@ -133,6 +144,38 @@ def main():
                 else:
                     rec.update(output=None, seconds=0.0)
                 f.write(json.dumps(rec) + "\n")
+
+    def fixed_step(f, batch, photos, located):
+        """Mode D: turn upside-down photos and read them again from the start, then the clear crops."""
+        turn = {}
+        for r in batch:
+            flag, rule = reading.upside_down(located[r["id"]])
+            turn[r["id"]] = flag
+            f.write(json.dumps({"id": r["id"], "step": "D:orient", "upside_down": flag, "rule": rule}) + "\n")
+        turned = [r for r in batch if turn[r["id"]]]
+        upright = {r["id"]: photos[r["id"]].transpose(Image.Transpose.ROTATE_180) if turn[r["id"]] else photos[r["id"]]
+                   for r in batch}
+        boxes = dict(located)
+        if turned:
+            pics = [upright[r["id"]] for r in turned]
+            texts, seconds = run(pics, prompts["full"], reading.MAX_NEW_TOKENS["full"])
+            for r, (text, n, cut, rep) in zip(turned, texts):
+                f.write(json.dumps({"id": r["id"], "step": "D:full", "output": text, "tokens": n, "cut_off": cut,
+                                    "repeated": rep, "seconds": seconds / len(turned)}) + "\n")
+            texts, seconds = run(pics, prompts["locate"], reading.MAX_NEW_TOKENS["locate"])
+            for r, (text, n, cut, rep) in zip(turned, texts):
+                b, valid = reading.parse_locate(text)
+                boxes[r["id"]] = b
+                f.write(json.dumps({"id": r["id"], "step": "D:locate", "output": text, "boxes": b, "valid": valid,
+                                    "still_upside_down": reading.upside_down(b)[0], "tokens": n, "cut_off": cut,
+                                    "repeated": rep, "seconds": seconds / len(turned)}) + "\n")
+        rects, extra = {}, {}
+        for r in batch:
+            got = reading.reading_rects(boxes[r["id"]], r["geometry"]["image_size"])
+            rects[r["id"]] = {k: None if v is None else v[0] for k, v in got.items()}
+            extra[r["id"]] = {k: {"turned": turn[r["id"]], "shrink": None if v is None else v[1]}
+                              for k, v in got.items()}
+        crop_step(f, "D", batch, upright, rects, extra)
 
     torch.cuda.reset_peak_memory_stats()
     t_all = time.perf_counter()
@@ -145,18 +188,23 @@ def main():
             for r, (text, n, cut, rep) in zip(batch, texts):
                 f.write(json.dumps({"id": r["id"], "step": "full", "output": text, "tokens": n, "cut_off": cut,
                                     "repeated": rep, "seconds": seconds / len(batch), "batch_size": len(batch)}) + "\n")
-            if "B" in args.modes:
+            located = {}
+            if "B" in args.modes or "D" in args.modes:
                 texts, seconds = run(pictures, prompts["locate"], reading.MAX_NEW_TOKENS["locate"])
                 rects = {}
                 for r, (text, n, cut, rep) in zip(batch, texts):
                     boxes, valid = reading.parse_locate(text)
+                    located[r["id"]] = boxes
                     size = r["geometry"]["image_size"]
                     rects[r["id"]] = {k: None if b is None else crops.reading_rect(crops.from_thousandths(b, size), size)
                                       for k, b in boxes.items()}
                     f.write(json.dumps({"id": r["id"], "step": "locate", "output": text, "boxes": boxes, "valid": valid,
                                         "tokens": n, "cut_off": cut, "repeated": rep,
                                         "seconds": seconds / len(batch)}) + "\n")
+            if "B" in args.modes:
                 crop_step(f, "B", batch, photos, rects)
+            if "D" in args.modes:
+                fixed_step(f, batch, photos, located)
             if "C" in args.modes:
                 rects = {}
                 for r in batch:

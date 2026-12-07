@@ -203,3 +203,28 @@ def crop_tokens(rect):
     w, h = rect[2] - rect[0], rect[3] - rect[1]
     s = scale_for(w, h)
     return images.visual_tokens(max(1, round(w * s)), max(1, round(h * s)))
+
+
+def clear_reading_rect(box, other, size):
+    """The reading crop kept clear of the other amount, by training's shrink rule (brief 07).
+
+    box and other are upright pixel boxes (the model's own, at reading time); other may be None.
+    The reading margins shrink in SHRINK_STEPS until the crop no longer reaches the other box.
+    Returns (rect, factor): factor is the share of the reading margin kept, or None when even the
+    bare box reaches the other amount; the bare box is then returned, as the best that can be read.
+    """
+    mx, my = READING_MARGIN
+    quad = None if other is None else [[other[0], other[1]], [other[2], other[1]], [other[2], other[3]],
+                                       [other[0], other[3]]]
+    for f in SHRINK_STEPS:
+        rect = _expand(box, (mx * f, my * f, mx * f, my * f), size)
+        if not overlaps(rect, quad):
+            return rect, f
+    return rect, None
+
+
+def turned(box, size):
+    """An upright pixel box after the photo is turned by 180 degrees."""
+    w, h = size
+    x0, y0, x1, y1 = box
+    return (w - x1, h - y1, w - x0, h - y0)

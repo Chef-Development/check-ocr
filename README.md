@@ -12,6 +12,7 @@ Self-hosted check reader. A photo of a check goes in, structured fields come out
 | `checkgen/` | Check generator: handwriting index (`index.py`), sealed writer splits (`splits.py`), and the synthetic check renderer (`render.py`, see below) |
 | `sets.sha256` | Check count and labels hash of each rendered set (the sets themselves stay private) |
 | `training/` | LoRA fine-tuning, generation and scoring (`train.py`, `generate.py`, `evaluate.py`; see below) |
+| `audit/` | Brief 07's audit: digit legibility per drawing step (`legibility.py`), error sheets (`sheets.py`, `trace.py`), NIST label noise (`noise.py`) |
 | `tests/` | Python tests, run with `python -m unittest` |
 | `scripts/` | GPU smoke and speed test (`smoke_finetune.py`) |
 | `datasets.md` | Source, license, and checksum of every dataset used |
@@ -39,16 +40,29 @@ python -m training.train --model qwen3-vl-2b --passes 2                    # ada
 python -m training.generate --set development --modes ABC                  # whole photo, three steps (own boxes, label boxes)
 python -m training.generate --set probes --modes AB
 python -m training.evaluate                                                # tables and errors under runs/06/eval/
+python -m training.generate --set development --modes D --out runs/07/generate/qwen3-vl-2b/development.jsonl
+python -m training.evaluate07                                              # mode D beside A and B, under runs/07/eval/
 ```
 
 - Five tasks, each with its own prompt in `node/prompts.json`: `full` (all twelve fields), `locate` (boxes for the MICR line and the two amounts, in thousandths of the image), and `micr_crop`, `amount_numeric_crop`, `amount_written_crop` (a crop of that field). Each training check gives one example per pass on a seeded task: full 40%, the others 15% each (`training/examples.py`).
 - Reading a check takes three steps: the whole photo, then locate, then the three crops, whose readings replace the whole photo's MICR fields and amounts (`training/reading.py`). Where a box or a crop reading is missing, the whole-photo reading stays.
 - Crops are cut from the original photo and scaled to about 256 visual tokens, the same rule in training and reading; in training their margins are random, and an amount crop never shows the other amount (`training/crops.py`).
+- **Mode D** (brief 07), the fixed three-step reading: when the model's MICR box lies above its amount boxes (on plain paper, when the figures box lies left of the written amount), the photo is turned by 180 degrees and read again from the start; each amount crop is kept clear of the model's box for the other amount with training's shrink rule; and the routing, account and check numbers are kept from both the whole photo and the MICR crop, the crop's served, with whether they agree (`training/reading.py`). `reading.accept` is the first accept decision: routing check digit, the two readings of routing and account agree, the amounts parse and agree, a date, a payee and a signature; plain paper never passes.
 - Prompts are read from `node/prompts.json` and the output key order from `node/pipeline.js`, so the model is trained on what the Node layer sends. The Node layer still sends only the full prompt.
 - Each whole photo is capped at 1,280 visual tokens (`training/images.py`), the same in training and generation.
 - `training/rules.py` is a Python port of `numericCents`, `writtenCents` and `isoDate`; `tests/test_training_rules.py` holds it to the Node fixtures.
 - Only the training, development and probe sets can be opened (`training/sets.py`).
 - On this machine (ROCm under WSL), the vision patch embedding runs as a matrix multiply, since MIOpen re-tunes the Conv3d for every image size. PyTorch's allocator is capped below the card's free memory, since an overflow otherwise spills into shared memory and the run stalls without an error.
+
+## Audit (brief 07)
+
+```
+python -m audit.legibility build        # every training writer's NIST character in each drawn version, runs/07/legibility/
+python -m audit.legibility train        # a small CNN per alphabet, version and seed: train writers vs unseen writers
+python -m audit.legibility tables
+python -m audit.sheets                  # error sheets of mode D under runs/07/errors/
+python -m audit.noise                   # confident mistakes on original NIST images, for judging label noise
+```
 
 ## Data policy
 
