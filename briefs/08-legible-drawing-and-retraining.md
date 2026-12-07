@@ -38,10 +38,12 @@ Add tests for each.
 
 - digits are read at least 99.2% of the time (today 98.60%, originals 99.73%);
 - capitals and lowercase are read no worse than today (97.0% and 91.0%);
-- render the 27 development checks of report 07's error sheets again, and make the same sheets with the old drawn character, the new one and the NIST source side by side. Look at them. For each of the 15 fields report 07 put down to the generator, say whether the character can now be read;
+- render the 27 development checks of report 07's error sheets again, and make the same sheets with the old drawn character, the new one and the NIST source side by side. Look at them. For each of the 15 fields report 07 put down to the generator, say whether the character can now be read. Do the same for two characters report 07 did not count, both in the figures of development-0023-02: the 7, whose top bar is drawn much shorter than in the source, and the last 2, drawn as a hook;
 - render 24 sample checks to `runs/08/samples/` with a contact sheet and look at it for new faults: solid parts out of place, blobs that swallow a character, oversized dots.
 
 If the gate fails, write the report and stop without rendering.
+
+**The ceiling, measured beside the gate.** Draw the same test characters from the cleaned ink itself, not thinned: the mask placed, slanted and warped exactly as the generator's version is, at the chosen warp. Train and test the classifier on it with the same four seeds, and report it beside the generator's numbers for digits, capitals and lowercase. This is what a generator that drew the writer's own ink would reach. It gates nothing and changes nothing in this brief. It decides whether that larger change is worth making later, so go on to Part 2 whatever it shows.
 
 ## Part 2: render
 
@@ -70,8 +72,8 @@ Three additions:
 
 Write `reports/08-legible-drawing-and-retraining.md` once, when everything is finished:
 
-- what changed in the generator, the warp table and the size chosen, and the gate's numbers;
-- for each of the 15 characters, before and after;
+- what changed in the generator, the warp table and the size chosen, the gate's numbers, and the ceiling beside them;
+- for each of the 15 characters and the two from development-0023-02, before and after;
 - the label comparison and the new set hashes;
 - training time and the loss curve beside brief 06's;
 - Part 3's tables and the three additions;
