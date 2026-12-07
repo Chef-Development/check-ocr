@@ -1,5 +1,7 @@
 {
   "full": "Read this check and return its fields as JSON. Copy text exactly as it appears. Use null for any field that is absent or unreadable; never guess. routing_number, account_number and check_number are digits only, read from the line of numbers along the bottom edge. amount_numeric is the amount in figures. amount_written is the amount in words.",
-  "amount_numeric": "Read only the amount written in figures on this check, next to the dollar sign. Copy it exactly as it appears. Return JSON with one field, amount_numeric, or null if it is absent or unreadable. Do not use the amount written in words.",
-  "amount_written": "Read only the amount written in words on this check. Copy it exactly as it appears. Return JSON with one field, amount_written, or null if it is absent or unreadable. Do not use the amount written in figures."
+  "locate": "Find three things on this check: the line of bank numbers along the bottom edge (micr_line), the amount in figures (amount_numeric), and the amount in words (amount_written). Return JSON with those three keys. Each value is a box [x1, y1, x2, y2] in thousandths of the image width and height, or null if that item is absent.",
+  "micr_crop": "This is the line of bank numbers from the bottom of a check. Return JSON with routing_number, account_number and check_number, digits only. Use null for any that is absent or unreadable; never guess.",
+  "amount_numeric_crop": "This is the amount in figures, cut from a check. Copy it exactly as it appears. Return JSON with one field, amount_numeric, or null if it is unreadable.",
+  "amount_written_crop": "This is the amount in words, cut from a check. Copy it exactly as it appears. Return JSON with one field, amount_written, or null if it is unreadable."
 }
