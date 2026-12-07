@@ -45,6 +45,36 @@ def clean(mask: np.ndarray, min_share=0.02, min_px=6) -> np.ndarray:
     return keep[labels]
 
 
+def with_marks(raw: np.ndarray, kept: np.ndarray, min_px=6, area=0.5, reach=0.25) -> np.ndarray:
+    """Give a cleaned word back the small separate marks clean() dropped: i and j dots, t bars.
+
+    clean() drops every part under 2% of the ink, which suits a single character but removes the
+    dot of an i from about half of all CVL words. A dropped part comes back when it is at least
+    `area` stroke widths squared, lies over the word's letters, and sits above the top quarter
+    of the body (x-height) band; punctuation after the word and specks below the line stay out.
+    """
+    n, labels, stats, centres = cv2.connectedComponentsWithStats(raw.astype(np.uint8), connectivity=8)
+    if n <= 1 or not kept.any():
+        return kept
+    stroke = kept.sum() / max(1, thin(kept).sum())
+    rows = np.nonzero(kept.any(1))[0]
+    top, bottom = core_band(kept[rows[0]:rows[-1] + 1])
+    top, bottom = top + rows[0], bottom + rows[0]
+    body = [i for i in range(1, n) if kept[labels == i].any()
+            and stats[i, cv2.CC_STAT_TOP] < bottom and stats[i, cv2.CC_STAT_TOP] + stats[i, cv2.CC_STAT_HEIGHT] > top]
+    if not body:
+        return kept
+    x0 = min(stats[i, cv2.CC_STAT_LEFT] for i in body)
+    x1 = max(stats[i, cv2.CC_STAT_LEFT] + stats[i, cv2.CC_STAT_WIDTH] for i in body)
+    out = kept.copy()
+    for i in range(1, n):
+        cx, cy = centres[i]
+        if (stats[i, cv2.CC_STAT_AREA] >= max(min_px, area * stroke ** 2) and x0 <= cx <= x1
+                and cy < top + reach * (bottom - top) and not kept[labels == i].any()):
+            out |= labels == i
+    return out
+
+
 def thin(mask: np.ndarray) -> np.ndarray:
     """Zhang-Suen thinning to a one-pixel skeleton."""
     img = np.pad(mask.astype(np.uint8), 1)
@@ -127,8 +157,11 @@ def core_band(mask: np.ndarray):
     return int(dense[0]), int(dense[-1]) + 1
 
 
-def from_mask(mask: np.ndarray, word=False) -> Strokes:
-    mask = clean(mask)
+def from_mask(mask: np.ndarray, word=False, marks=False) -> Strokes:
+    """marks (words only): keep the small separate marks clean() would drop (see with_marks)."""
+    raw, mask = mask, clean(mask)
+    if word and marks:
+        mask = with_marks(raw, mask)
     ys, xs = np.nonzero(mask)
     if not len(ys):
         raise ValueError("no ink in the sample")
@@ -145,5 +178,5 @@ def from_mask(mask: np.ndarray, word=False) -> Strokes:
     return Strokes(skeleton_segments(skel), float(w), float(h), core, loop_sizes(skel))
 
 
-def from_image(gray: np.ndarray, word=False) -> Strokes:
-    return from_mask(binarize(gray), word=word)
+def from_image(gray: np.ndarray, word=False, marks=False) -> Strokes:
+    return from_mask(binarize(gray), word=word, marks=marks)

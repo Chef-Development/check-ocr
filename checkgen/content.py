@@ -29,6 +29,10 @@ class Rules:
     mismatch_share: float = amounts.MISMATCH_SHARE
     mismatch_kind: object = None    # forces this kind of mismatch on every check (probes)
     unseen: bool = False            # write one field in an evaluation-only format
+    # Brief 06, training only; the defaults draw exactly as before.
+    mismatch_weights: object = None  # {kind: weight} for the kind of a mismatch
+    figure_layouts: object = None    # shares of the figures' layouts
+    coined_payee_share: float = 0.0  # share of payees built from random syllables
 
 
 @dataclass
@@ -123,6 +127,39 @@ def payee(r, half) -> str:
     return business(r, half) if r.random() < PAYEE_BUSINESS_SHARE else person(r, half)
 
 
+# Pronounceable syllables for coined payees: an optional onset, a vowel and an optional coda.
+# Mostly single consonants and vowels, so the words read like names rather than tongue-twisters.
+ONSETS = {"single": 0.8, "cluster": 0.2}
+SINGLE_ONSETS = "b c d f g h j k l m n p r s t v w y z".split()
+CLUSTER_ONSETS = "bl br ch cl cr dr fl fr gl gr pl pr sh st tr th".split()
+VOWELS = {"single": 0.85, "pair": 0.15}
+SINGLE_VOWELS = "a e i o u".split()
+VOWEL_PAIRS = "ai au ea ee ia io oa oo ou".split()
+CODA_SHARE = 0.35
+CODAS = "b d g k l m n p r s t x nd nt rk rn rt st ck".split()
+COINED_WORDS = {1: 0.25, 2: 0.6, 3: 0.15}
+COINED_SYLLABLES = {1: 0.15, 2: 0.6, 3: 0.25}
+
+
+def coined_word(r) -> str:
+    """A word of random syllables that reads aloud but is (almost always) not a real word."""
+    parts = []
+    for i in range(weighted(r, COINED_SYLLABLES)):
+        if i == 0 and r.random() < 0.2:
+            onset = ""
+        else:
+            onset = choice(r, SINGLE_ONSETS if weighted(r, ONSETS) == "single" else CLUSTER_ONSETS)
+        vowel = choice(r, SINGLE_VOWELS if weighted(r, VOWELS) == "single" else VOWEL_PAIRS)
+        coda = choice(r, CODAS) if r.random() < CODA_SHARE else ""
+        parts.append(onset + vowel + coda)
+    return "".join(parts).capitalize()
+
+
+def coined_payee(r) -> str:
+    """A payee built only from random syllables, so it can be copied but not recalled."""
+    return " ".join(coined_word(r) for _ in range(weighted(r, COINED_WORDS)))
+
+
 def address(r, half) -> list:
     street = f"{int(r.integers(1, 9999))} {choice(r, wl.part('streets', half))} {choice(r, wl.STREET_TYPES)}"
     if r.random() < 0.15:
@@ -165,7 +202,7 @@ def memo(r, half, hand):
 
 def sample(r, half: str, hand, business_check: bool, plain: bool, rules: Rules = Rules()) -> Content:
     have = hand.letters
-    amt = amounts.sample_amount(r, rules.mismatch_share, rules.mismatch_kind)
+    amt = amounts.sample_amount(r, rules.mismatch_share, rules.mismatch_kind, rules.mismatch_weights)
     missing = {k: r.random() < p for k, p in MISSING_SHARE.items()}
     if rules.mismatch_kind is not None:
         missing["amount_written"] = False   # a forced mismatch needs both amounts
@@ -177,7 +214,8 @@ def sample(r, half: str, hand, business_check: bool, plain: bool, rules: Rules =
         unseen = weighted(r, options) if options else None
 
     cases = {}
-    figures, style = cased(r, have, lambda: amounts.figures_form(amt.figure_cents, r, dollar_sign=plain))
+    figures, style = cased(r, have, lambda: amounts.figures_form(amt.figure_cents, r, dollar_sign=plain,
+                                                                 layouts=rules.figure_layouts))
     if style:
         cases["amount_numeric"] = style
     words = None
@@ -199,7 +237,10 @@ def sample(r, half: str, hand, business_check: bool, plain: bool, rules: Rules =
 
     payee_text = None
     if not missing["payee"]:
-        payee_text, cases["payee"] = cased(r, have, lambda: payee(r, half))
+        # Decided once, before any redraw for the writer's letters, so the share holds. No draw at all
+        # when the share is zero, so the evaluation sets draw exactly as before.
+        coined = rules.coined_payee_share > 0 and r.random() < rules.coined_payee_share
+        payee_text, cases["payee"] = cased(r, have, (lambda: coined_payee(r)) if coined else (lambda: payee(r, half)))
 
     memo_text, memo_source = None, None
     if r.random() < MEMO_SHARE:

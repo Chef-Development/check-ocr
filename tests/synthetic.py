@@ -13,12 +13,12 @@ ALL_CHARS = frozenset(string.digits + string.ascii_letters)
 
 
 @functools.lru_cache(maxsize=None)
-def _strokes(text: str, size: int, word: bool) -> strokes.Strokes:
+def _strokes(text: str, size: int, word: bool, marks: bool = False) -> strokes.Strokes:
     font = ImageFont.load_default(size=size)
     x0, y0, x1, y1 = font.getbbox(text)
     img = Image.new("L", (x1 - x0 + 20, y1 - y0 + 20), 255)
     ImageDraw.Draw(img).text((10 - x0, 10 - y0), text, font=font, fill=0)
-    return strokes.from_image(np.asarray(img), word=word)
+    return strokes.from_image(np.asarray(img), word=word, marks=marks)
 
 
 class SyntheticHand:
@@ -32,10 +32,10 @@ class SyntheticHand:
             raise KeyError(ch)
         return _strokes(ch, 90, False)
 
-    def word(self, w, r):
+    def word(self, w, r, marks=False):
         if w not in self.vocabulary:
             raise KeyError(w)
-        return _strokes(w, 60, True)
+        return _strokes(w, 60, True, marks)
 
     def digit_string(self, digits, r):
         if digits not in self.strings:

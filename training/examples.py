@@ -13,9 +13,11 @@ REPO = Path(__file__).resolve().parent.parent
 PROMPTS_PATH = REPO / "node" / "prompts.json"
 PIPELINE_PATH = REPO / "node" / "pipeline.js"
 
-# The three prompts and how often each is drawn for a training check.
-MODES = ("full", "amount_numeric", "amount_written")
-WEIGHTS = (0.6, 0.2, 0.2)
+# The five tasks, each with its own prompt, and how often each is drawn for a training check
+# (brief 06). A crop task the check cannot give (no such field, or a crop that would show the
+# other amount) is replaced by a second seeded draw among the tasks it can give.
+MODES = ("full", "locate", "micr_crop", "amount_numeric_crop", "amount_written_crop")
+WEIGHTS = (0.4, 0.15, 0.15, 0.15, 0.15)
 END = "<|im_end|>"
 
 
@@ -36,21 +38,44 @@ def field_order(path=PIPELINE_PATH):
     return re.findall(r"'([a-z_]+)'", m[1]) + ["signature_present"]
 
 
-def choose_mode(seed, check_id, pass_index):
-    """The prompt a check gets in one pass: a pure function of the seed, the check and the pass."""
-    digest = hashlib.sha256(f"{seed}:{check_id}:{pass_index}".encode()).digest()
-    u = int.from_bytes(digest[:8], "big") / 2**64
-    edge = 0.0
-    for mode, weight in zip(MODES, WEIGHTS):
-        edge += weight
+def _draw(u, modes, weights):
+    total, edge = sum(weights), 0.0
+    for mode, weight in zip(modes, weights):
+        edge += weight / total
         if u < edge:
             return mode
-    return MODES[-1]
+    return modes[-1]
+
+
+def choose_mode(seed, check_id, pass_index, can=lambda mode: True):
+    """The task a check gets in one pass: a pure function of the seed, the check and the pass.
+
+    can(mode) says whether the check can give that task; if the first draw cannot, a second
+    draw picks among the tasks it can give, in proportion to their weights.
+    """
+    digest = hashlib.sha256(f"{seed}:{check_id}:{pass_index}".encode()).digest()
+    u = int.from_bytes(digest[:8], "big") / 2**64
+    mode = _draw(u, MODES, WEIGHTS)
+    if can(mode):
+        return mode
+    pairs = [(m, w) for m, w in zip(MODES, WEIGHTS) if can(m)]
+    v = int.from_bytes(digest[8:16], "big") / 2**64
+    return _draw(v, [m for m, _ in pairs], [w for _, w in pairs])
 
 
 def target(label, mode, fields):
-    """The JSON the model should answer with: the label's own text, null where absent."""
-    keys = fields if mode == "full" else [mode]
+    """The JSON the model should answer with: the label's own text, null where absent.
+
+    locate answers with boxes in thousandths; a crop task with the fields its crop shows.
+    """
+    from training import crops
+
+    if mode == "locate":
+        return json.dumps(crops.locate_target(label))
+    if mode in crops.CROP_TASKS:
+        keys = list(crops.CROP_TASKS[mode][1])
+    else:
+        keys = fields if mode == "full" else [mode]
     for k in keys:
         v = label.get(k, KeyError)
         if v is KeyError:

@@ -1,7 +1,9 @@
 """Check dates and the ways people write them.
 
 Every format parses under isoDate in node/rules.js, month first. The years
-2026 and 2027 are kept for evaluation; training never draws them. Two formats
+2026 and 2027 are kept for evaluation; training never draws them. Training
+draws 1990 to 2025 and 2028 to 2040 (brief 06), so the last digits of a year
+carry information and cannot be guessed from a short range. Two formats
 (EVALUATION_ONLY_FORMATS) are never used in training; evaluation sets write
 them on a share of their checks, which are marked unseen_format.
 
@@ -21,9 +23,12 @@ FIXTURE_SEED = "date-fixture-public"   # the sealed seed is never used for commi
 FIXTURE_PER_FORMAT = 40
 
 YEARS = {
-    "training": tuple(range(2016, 2026)),
+    "training": tuple(range(1990, 2026)) + tuple(range(2028, 2041)),
     "evaluation": (2026, 2027),
 }
+# The committed fixture keeps the years it was made with, so isoDate (which accepts years up
+# to next year) still reads every sample and the file does not change.
+FIXTURE_YEARS = {"training": tuple(range(2016, 2026)), "evaluation": YEARS["evaluation"]}
 MONTHS = ("January February March April May June July August September October "
           "November December").split()
 
@@ -80,8 +85,8 @@ def format_date(d: dt.date, fmt: str) -> str:
     raise ValueError(f"unknown date format {fmt!r}")
 
 
-def sample_date(r, half: str) -> dt.date:
-    years = YEARS[half]
+def sample_date(r, half: str, years=None) -> dt.date:
+    years = YEARS[half] if years is None else years[half]
     y = years[int(r.integers(len(years)))]
     start = dt.date(y, 1, 1)
     return start + dt.timedelta(days=int(r.integers((dt.date(y, 12, 31) - start).days + 1)))
@@ -98,7 +103,7 @@ def fixture(per_format: int = FIXTURE_PER_FORMAT, seed=FIXTURE_SEED):
     for fmt in list(FORMATS) + list(EVALUATION_ONLY_FORMATS):
         for i in range(per_format):
             r = rng(seed, fmt, i)
-            d = sample_date(r, "training" if i % 2 else "evaluation")
+            d = sample_date(r, "training" if i % 2 else "evaluation", FIXTURE_YEARS)
             out.append({"text": apply(format_date(d, fmt), STYLES[i % len(STYLES)]), "iso": d.isoformat(),
                         "format": fmt, "unseen_format": fmt in EVALUATION_ONLY_FORMATS})
     return out

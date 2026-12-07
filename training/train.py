@@ -1,8 +1,12 @@
 """LoRA fine-tuning on rendered training checks (GPU).
 
-    HSA_ENABLE_DXG_DETECTION=1 python -m training.train --model qwen3.5-2b --units 384
+    HSA_ENABLE_DXG_DETECTION=1 python -m training.train --model qwen3-vl-2b --passes 2
 
-Writes the adapter to models/05/<model>/adapter and the log to runs/05/train/<model>/.
+Each check gives one example per pass, on one of five tasks (examples.MODES): the full reading,
+locate, or one of three crop readings, whose crops are cut in the loader's workers (crops.py).
+Writes the adapter to models/06/<model>/adapter (and after each pass but the last to
+adapter-pass<N>), and the logs to runs/06/train/<model>/. --units limits the run to the first N
+units (default: all).
 --probe-memory N runs N micro-batches of the longest examples at the given batch size, reports the
 peak memory and exits without saving.
 """
@@ -17,23 +21,35 @@ import time
 
 import torch
 
-from training import examples, images, lora, sets
+from training import crops, examples, images, lora, sets
 from training.model import MODELS, REPO, check_gpu, load_model, load_processor, pad_id
+
+BRIEF = "06"
+
+
+def example_image(label, mode, seed, pass_index):
+    """The picture an example shows: the whole photo, or the task's jittered crop of it."""
+    image = images.load(label["image"])
+    if mode not in crops.CROP_TASKS:
+        return image
+    rect = crops.training_rect(label, mode, crops.jitter_rng(seed, label["id"], pass_index, mode))
+    return crops.cut(image, rect)
 
 
 class Examples(torch.utils.data.Dataset):
     """One example per (check, prompt) pair; the processor runs in the loader's workers."""
 
-    def __init__(self, items, processor, prompts, fields):
-        self.items, self.processor, self.prompts, self.fields = items, processor, prompts, fields
+    def __init__(self, items, processor, prompts, fields, seed):
+        self.items, self.processor, self.prompts, self.fields, self.seed = items, processor, prompts, fields, seed
 
     def __len__(self):
         return len(self.items)
 
     def __getitem__(self, i):
-        label, mode = self.items[i]
+        label, mode, pass_index = self.items[i]
         prompt = examples.chat_prompt(self.processor, self.prompts[mode])
-        enc = self.processor(text=[prompt], images=[images.load(label["image"])], return_tensors="pt")
+        image = example_image(label, mode, self.seed, pass_index)
+        enc = self.processor(text=[prompt], images=[image], return_tensors="pt")
         answer = examples.answer_ids(self.processor.tokenizer, examples.target(label, mode, self.fields))
         ids, labels = examples.join(enc["input_ids"][0].tolist(), answer)
         n_answer = len(answer)
@@ -107,10 +123,10 @@ def lr_at(step, total, warmup, peak):
 
 
 def build_items(rows, passes, seed):
-    """Each check gives one example per pass, with a seeded prompt; the order is shuffled per pass."""
+    """Each check gives one example per pass, on a seeded task; the order is shuffled per pass."""
     items = []
     for p in range(passes):
-        chosen = [(r, examples.choose_mode(seed, r["id"], p)) for r in rows]
+        chosen = [(r, examples.choose_mode(seed, r["id"], p, lambda m, r=r: crops.available(r, m)), p) for r in rows]
         random.Random(f"{seed}:order:{p}").shuffle(chosen)
         items += chosen
     return items
@@ -119,7 +135,7 @@ def build_items(rows, passes, seed):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", choices=sorted(MODELS), required=True)
-    ap.add_argument("--units", type=int, default=384)
+    ap.add_argument("--units", type=int, default=None, help="first N units only (default: all)")
     ap.add_argument("--passes", type=int, default=1)
     ap.add_argument("--batch-size", type=int, default=1)
     ap.add_argument("--workers", type=int, default=6)
@@ -136,8 +152,8 @@ def main():
     import transformers
 
     name = MODELS[args.model]
-    out_dir = REPO / "runs" / "05" / "train" / args.model
-    adapter_dir = REPO / "models" / "05" / args.model / "adapter"
+    out_dir = REPO / "runs" / BRIEF / "train" / args.model
+    adapter_dir = REPO / "models" / BRIEF / args.model / "adapter"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     random.seed(s["seed"])
@@ -160,7 +176,9 @@ def main():
 
     prompts = examples.load_prompts()
     fields = examples.field_order()
-    rows = sets.first_units(sets.load("training"), args.units)
+    rows = sets.load("training")
+    if args.units is not None:
+        rows = sets.first_units(rows, args.units)
     items = build_items(rows, args.passes, s["seed"])
     tokens = [images.visual_tokens(*r["geometry"]["image_size"]) for r in rows]
     if args.probe_memory:
@@ -168,7 +186,7 @@ def main():
         full = sorted((it for it in items if it[1] == "full"), key=lambda it: -images.visual_tokens(*it[0]["geometry"]["image_size"]) - len(json.dumps(it[0]["payer_address"] or "")))
         items = full[: args.probe_memory * args.batch_size]
 
-    data = Examples(items, processor, prompts, fields)
+    data = Examples(items, processor, prompts, fields, s["seed"])
     loader = torch.utils.data.DataLoader(
         data, batch_size=args.batch_size, shuffle=False, num_workers=args.workers,
         collate_fn=functools.partial(collate, pad=pad_id(processor)), prefetch_factor=4 if args.workers else None,
@@ -183,6 +201,8 @@ def main():
     torch.cuda.reset_peak_memory_stats()
 
     log = open(out_dir / ("probe.jsonl" if args.probe_memory else "log.jsonl"), "w")
+    micro_log = open(out_dir / ("probe_micro.jsonl" if args.probe_memory else "micro.jsonl"), "w")
+    per_pass = math.ceil(len(rows) / (args.batch_size * accum)) if not args.probe_memory else None
     step, micro, losses, seq_lens = 0, 0, [], []
     t_start = time.perf_counter()
     t_step = time.perf_counter()
@@ -198,6 +218,9 @@ def main():
             t_fwd = time.perf_counter()
         (loss / accum).backward()
         losses.append(loss.item())
+        first = micro * args.batch_size
+        micro_log.write(json.dumps({"micro": micro + 1, "tasks": [it[1] for it in items[first:first + args.batch_size]],
+                                    "loss": losses[-1], "seq": seq_lens[-1]}) + "\n")
         micro += 1
         if args.probe_memory:
             now = time.perf_counter()
@@ -227,6 +250,9 @@ def main():
             print(f"step {step}/{total_steps} loss {rec['loss']:.4f} lr {rec['lr']:.2e} {rec['seconds']:.2f}s peak {rec['peak_gb']:.2f} GB", flush=True)
         if step == 1 and watch.messages:
             raise SystemExit(f"a linear-attention kernel fell back to PyTorch: {watch.messages}")
+        if per_pass and step % per_pass == 0 and step < total_steps:
+            model.save_pretrained(adapter_dir.with_name(f"adapter-pass{step // per_pass}"))
+            print(f"saved the adapter after pass {step // per_pass}", flush=True)
 
     elapsed = time.perf_counter() - t_start
     timed = step_times[1:] or step_times
@@ -243,7 +269,7 @@ def main():
         "trainable_params": trainable,
         "checks": len(rows),
         "examples": len(items),
-        "examples_by_mode": {m: sum(1 for _, x in items if x == m) for m in examples.MODES},
+        "examples_by_mode": {m: sum(1 for _, x, _ in items if x == m) for m in examples.MODES},
         "visual_tokens": {"min": min(tokens), "median": sorted(tokens)[len(tokens) // 2], "max": max(tokens)},
         "max_seq_len": max(seq_lens),
         "steps": step,
@@ -259,6 +285,7 @@ def main():
         "allocator_cap_gb": cap_gb,
     }
     log.close()
+    micro_log.close()
     if args.probe_memory:
         (out_dir / f"probe_bs{args.batch_size}.json").write_text(json.dumps(summary, indent=2))
     else:

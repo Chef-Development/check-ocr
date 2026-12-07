@@ -7,7 +7,7 @@ calibration families. The holdout is refused until a later brief enables it.
 import hashlib
 from dataclasses import dataclass
 
-from checkgen.amounts import MISMATCH_KINDS
+from checkgen.amounts import MISMATCH_KINDS, TRAINING_FIGURE_LAYOUTS, TRAINING_MISMATCH_WEIGHTS
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,13 @@ class Spec:
     plain_share: float     # share of checks drawn on plain paper, besides the manifest's marked writers
     families: str          # whose template families the set uses
     unseen_share: float    # share of checks written in a format training never sees
+    # Brief 06, training only. The defaults are what every set used before, so the evaluation
+    # sets render exactly as they did.
+    upside_down_share: float = 0.03   # share of photos turned upside down
+    mismatch_weights: object = None   # {kind: weight}, or None for an even shuffle of the kinds
+    figure_layouts: object = None     # amounts.TRAINING_FIGURE_LAYOUTS, or None for the usual shares
+    coined_payee_share: float = 0.0   # share of payees built from random syllables
+    word_marks: bool = False          # keep the small separate marks of CVL words (i dots, t bars)
 
     @property
     def half(self) -> str:
@@ -27,7 +34,9 @@ class Spec:
 
 
 SETS = {
-    "training": Spec("training", 0, None, 13, 0.20, 0.10, "training", 0.0),
+    "training": Spec("training", 0, None, 13, 0.20, 0.10, "training", 0.0, upside_down_share=0.10,
+                     mismatch_weights=TRAINING_MISMATCH_WEIGHTS, figure_layouts=TRAINING_FIGURE_LAYOUTS,
+                     coined_payee_share=0.2, word_marks=True),
     "calibration": Spec("calibration", 0, 200, 25, 0.05, 0.0, "calibration", 0.10),
     "probes": Spec("calibration", 200, 100, 10, 1.0, 0.0, "calibration", 0.10),
     "test": Spec("test", 0, None, 3, 0.05, 0.0, "test", 0.10),

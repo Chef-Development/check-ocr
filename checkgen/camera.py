@@ -103,11 +103,12 @@ def _line(length, angle):
     return k / k.sum()
 
 
-def _place(r, cw, ch, W, H):
+def _place(r, cw, ch, W, H, upside_down_share=None):
     """Destination corners (TL, TR, BR, BL of the check) inside the frame."""
     fill = _u(r, "check_fill")
     angle = math.radians(_u(r, "rotation_deg"))
-    if r.random() < CAMERA["upside_down_share"]:
+    share = CAMERA["upside_down_share"] if upside_down_share is None else upside_down_share
+    if r.random() < share:
         angle += math.pi
     persp = _u(r, "perspective")
     jitter = r.uniform(-1, 1, (4, 2))
@@ -129,13 +130,16 @@ def _place(r, cw, ch, W, H):
     raise ValueError("could not fit the check in the frame")
 
 
-def photograph(check: np.ndarray, r):
-    """check: float32 RGB in [0, 1]. Returns (uint8 photo, homography check->photo, info)."""
+def photograph(check: np.ndarray, r, upside_down_share=None):
+    """check: float32 RGB in [0, 1]. Returns (uint8 photo, homography check->photo, info).
+
+    upside_down_share replaces CAMERA's share (training uses more); the draws are the same either way.
+    """
     ch, cw = check.shape[:2]
     long_side = int(r.integers(CAMERA["long_side_px"][0], CAMERA["long_side_px"][1] + 1))
     aspect = weighted(r, CAMERA["aspect"])
     W, H = long_side, int(round(long_side / aspect))
-    quad, angle = _place(r, cw, ch, W, H)
+    quad, angle = _place(r, cw, ch, W, H, upside_down_share)
 
     # shrink the check close to its final size first, so the warp does not alias
     edge = float(np.linalg.norm(quad[1] - quad[0]))

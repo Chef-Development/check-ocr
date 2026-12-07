@@ -104,7 +104,9 @@ def make_check(seed: str, set_name: str, unit: int, index: int, hand, variant: s
         size = fam.size
     ordinal = (unit - spec.first - 1) * spec.per_unit + index
     rules = content_mod.Rules(min(spec.mismatch, 1.0), sets.forced_mismatch(set_name, ordinal),
-                              _r(seed, set_name, unit, index, "format").random() < spec.unseen_share)
+                              _r(seed, set_name, unit, index, "format").random() < spec.unseen_share,
+                              mismatch_weights=spec.mismatch_weights, figure_layouts=spec.figure_layouts,
+                              coined_payee_share=spec.coined_payee_share)
     c = content_mod.sample(_r(seed, set_name, unit, index, "content"), half, hand, size == "business", plain,
                            rules)
     form = form_mod.draw_plain(r_layout, size) if plain else form_mod.draw_form(fam, c, seed)
@@ -132,7 +134,7 @@ def make_check(seed: str, set_name: str, unit: int, index: int, hand, variant: s
         lo, hi = FIELD_SIZE[name]
         s = dataclasses.replace(style, cap_px=style.cap_px * float(r_hand.uniform(lo, hi)))
         if name == "memo" and c.memo_source == "cvl":
-            lines[name] = hw.compose_words(text, hand, s, r_hand, pen.width_px)
+            lines[name] = hw.compose_words(text, hand, s, r_hand, pen.width_px, marks=spec.word_marks)
         elif name == "memo" and c.memo_source == "cvl_digits":
             lines[name] = hw.compose_digit_string(text, hand, s, r_hand)
         else:
@@ -185,7 +187,8 @@ def make_check(seed: str, set_name: str, unit: int, index: int, hand, variant: s
         image, info, encoded, ext = flat, None, camera.png(flat), "png"
         to_image = lambda pts: np.asarray(pts, np.float64)  # noqa: E731
     else:
-        image, homography, info = camera.photograph(img, _r(seed, set_name, unit, index, "camera"))
+        image, homography, info = camera.photograph(img, _r(seed, set_name, unit, index, "camera"),
+                                                    spec.upside_down_share)
         encoded, ext = camera.jpeg(image, info["jpeg_quality"]), "jpg"
         to_image = lambda pts: camera.map_points(pts, homography)  # noqa: E731
 

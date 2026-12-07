@@ -29,6 +29,16 @@ def label(**changes):
     return base
 
 
+def quad(x0, y0, x1, y1):
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+# A 1,600 x 1,200 photo with the three located things far apart.
+GEOMETRY = {"image_size": [1600, 1200], "boxes": {
+    "micr_line": quad(200, 1000, 1300, 1040), "amount_numeric": quad(1200, 400, 1400, 450),
+    "amount_written": quad(200, 520, 1000, 570)}}
+
+
 def output(lab, **changes):
     out = {k: lab[k] for k in FIELDS}
     out.update(changes)
@@ -68,7 +78,9 @@ class ModeChoiceTests(unittest.TestCase):
         self.assertNotEqual(a, [examples.choose_mode(1, f"training-{i:04d}-00", 0) for i in range(200)])
         self.assertNotEqual(a, [examples.choose_mode(0, f"training-{i:04d}-00", 1) for i in range(200)])
 
-    def test_shares_are_sixty_twenty_twenty(self):
+    def test_shares_are_forty_and_four_times_fifteen(self):
+        self.assertEqual(examples.MODES, ("full", "locate", "micr_crop", "amount_numeric_crop", "amount_written_crop"))
+        self.assertEqual(examples.WEIGHTS, (0.4, 0.15, 0.15, 0.15, 0.15))
         n = 20000
         counts = collections.Counter(examples.choose_mode(0, f"c{i}", 0) for i in range(n))
         for mode, weight in zip(examples.MODES, examples.WEIGHTS):
@@ -85,11 +97,14 @@ class TargetTests(unittest.TestCase):
         self.assertIn('"signature_present": true', text)
         self.assertNotIn("amount_cents", text)
 
-    def test_single_amount_targets(self):
+    def test_crop_targets(self):
         lab = label()
-        self.assertEqual(json.loads(examples.target(lab, "amount_numeric", FIELDS)), {"amount_numeric": "1,250.00"})
-        self.assertEqual(json.loads(examples.target(label(amount_written=None), "amount_written", FIELDS)),
-                         {"amount_written": None})
+        self.assertEqual(json.loads(examples.target(lab, "amount_numeric_crop", FIELDS)), {"amount_numeric": "1,250.00"})
+        self.assertEqual(json.loads(examples.target(lab, "amount_written_crop", FIELDS)),
+                         {"amount_written": "One Thousand Two Hundred Fifty and 00/100"})
+        micr = examples.target(lab, "micr_crop", FIELDS)
+        self.assertEqual(list(json.loads(micr)), ["routing_number", "account_number", "check_number"])
+        self.assertEqual(json.loads(micr)["check_number"], "1042")
 
     def test_text_is_copied_exactly(self):
         lab = label(payee="o'brien, “ann”", amount_numeric="$ 19.66")
@@ -365,13 +380,15 @@ class ScheduleTests(unittest.TestCase):
     def test_each_check_once_per_pass(self):
         from training.train import build_items
 
-        rows = [{"id": f"training-{i:04d}-00"} for i in range(50)]
+        rows = [{**label(geometry=GEOMETRY), "id": f"training-{i:04d}-00"} for i in range(50)]
         items = build_items(rows, 2, 0)
         self.assertEqual(len(items), 100)
-        for half in (items[:50], items[50:]):
-            self.assertEqual(sorted(r["id"] for r, _ in half), sorted(r["id"] for r in rows))
-        self.assertEqual([(r["id"], m) for r, m in items], [(r["id"], m) for r, m in build_items(rows, 2, 0)])
-        self.assertNotEqual([r["id"] for r, _ in items[:50]], [r["id"] for r in rows])
+        for p, half in enumerate((items[:50], items[50:])):
+            self.assertEqual(sorted(r["id"] for r, _, _ in half), sorted(r["id"] for r in rows))
+            self.assertTrue(all(q == p for _, _, q in half))
+        self.assertEqual([(r["id"], m) for r, m, _ in items], [(r["id"], m) for r, m, _ in build_items(rows, 2, 0)])
+        self.assertNotEqual([r["id"] for r, _, _ in items[:50]], [r["id"] for r in rows])
+        self.assertNotEqual([m for _, m, _ in items[:50]], [m for _, m, _ in items[50:]])
 
     def test_collate_pads_to_the_right(self):
         import torch

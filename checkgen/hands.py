@@ -69,8 +69,8 @@ class Hand:
     def glyph(self, ch: str, r) -> strokes.Strokes:
         return _load(*_pick(self._vetted()[ch], r), False)
 
-    def word(self, word: str, r) -> strokes.Strokes:
-        return _load(*_pick(self._words[word], r), True)
+    def word(self, word: str, r, marks: bool = False) -> strokes.Strokes:
+        return _load(*_pick(self._words[word], r), True, marks)
 
     def digit_string(self, digits: str, r) -> strokes.Strokes:
         return _load(*_pick(self._digits[digits], r), False)
@@ -87,8 +87,8 @@ class Lending:
     def glyph(self, ch, r):
         return (self.own if ch in self.own.letters else self.lenders[ch]).glyph(ch, r)
 
-    def word(self, w, r):
-        return self.own.word(w, r)
+    def word(self, w, r, marks=False):
+        return self.own.word(w, r, marks)
 
     def digit_string(self, d, r):
         return self.own.digit_string(d, r)
@@ -135,8 +135,8 @@ def _gray(archive: str, member: str) -> np.ndarray:
 
 
 @functools.lru_cache(maxsize=60_000)
-def _load(archive: str, member: str, word: bool) -> strokes.Strokes:
-    return strokes.from_image(_gray(archive, member), word=word)
+def _load(archive: str, member: str, word: bool, marks: bool = False) -> strokes.Strokes:
+    return strokes.from_image(_gray(archive, member), word=word, marks=marks)
 
 
 def _describe(archive: str, member: str):

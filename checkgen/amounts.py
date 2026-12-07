@@ -37,6 +37,10 @@ BANDS = [
 BAND_NAMES = ["<=50", "50-100", "100-500", "500-1000", "1000-2500", "2500-5000", ">5000"]
 MISMATCH_SHARE = 0.20
 MISMATCH_KINDS = ("digit_changed", "digits_swapped", "factor_of_ten", "cents_differ")
+# Brief 06, training only: half of the mismatches change one digit, the kind the first trained
+# models most often copied from one amount into the other; the other kinds share the rest.
+TRAINING_MISMATCH_WEIGHTS = {"digit_changed": 0.5, "digits_swapped": 1 / 6, "factor_of_ten": 1 / 6,
+                             "cents_differ": 1 / 6}
 EVALUATION_ONLY_PHRASING = "fraction without and"
 FIXTURE_UNSEEN = 200   # samples of the evaluation-only phrasing added to the fixture
 
@@ -154,16 +158,35 @@ def _group(dollars: int, commas: bool) -> str:
     return f"{dollars:,}" if commas else str(dollars)
 
 
-def figures_form(cents: int, r, dollar_sign=False) -> str:
-    """The amount in figures as written in the box, in lower case."""
+# Layouts of the figures, by name, with their shares. The order is part of the draw: keep it.
+FIGURE_LAYOUTS = {
+    "whole": {"point": 0.55, "bare": 0.12, "dash": 0.06, "fraction": 0.15, "xx": 0.07, "no": 0.05},
+    "cents": {"point": 0.85, "fraction": 0.15},
+}
+# Brief 06, training only: more of the layouts the first trained models misread
+# (fractions over 100 after a space, "no/100" and "xx/100", and the trailing dash).
+TRAINING_FIGURE_LAYOUTS = {
+    "whole": {"point": 0.30, "bare": 0.10, "dash": 0.14, "fraction": 0.18, "xx": 0.14, "no": 0.14},
+    "cents": {"point": 0.65, "fraction": 0.35},
+}
+
+
+def _layout_text(layout: str, whole: str, c: int) -> str:
+    cents = f"{c:02d}"
+    return {"point": f"{whole}.{cents}", "bare": whole, "dash": f"{whole}.-", "fraction": f"{whole} {cents}/100",
+            "xx": f"{whole} xx/100", "no": f"{whole} no/100"}[layout]
+
+
+def figures_form(cents: int, r, dollar_sign=False, layouts=None) -> str:
+    """The amount in figures as written in the box, in lower case.
+
+    layouts replaces FIGURE_LAYOUTS' shares; the draws are the same either way.
+    """
+    layouts = FIGURE_LAYOUTS if layouts is None else layouts
     dollars, c = divmod(cents, 100)
     whole = _group(dollars, dollars >= 1000 and r.random() < 0.6)
-    if c == 0:
-        text = weighted(r, {f"{whole}.00": 0.55, whole: 0.12, f"{whole}.-": 0.06,
-                            f"{whole} 00/100": 0.15, f"{whole} xx/100": 0.07, f"{whole} no/100": 0.05})
-    else:
-        text = weighted(r, {f"{whole}.{c:02d}": 0.85, f"{whole} {c:02d}/100": 0.15})
-    return ("$" if dollar_sign else "") + text
+    layout = weighted(r, layouts["whole"] if c == 0 else layouts["cents"])
+    return ("$" if dollar_sign else "") + _layout_text(layout, whole, c)
 
 
 # ------------------------------------------------------------------ mismatches
@@ -209,8 +232,12 @@ class Amount:
     mismatch: object        # None or one of MISMATCH_KINDS
 
 
-def sample_amount(r, mismatch_share=MISMATCH_SHARE, kind=None) -> Amount:
-    """A true amount and its figures. With kind, the figures always differ in that way."""
+def sample_amount(r, mismatch_share=MISMATCH_SHARE, kind=None, weights=None) -> Amount:
+    """A true amount and its figures. With kind, the figures always differ in that way.
+
+    weights ({kind: weight}) picks the kind of a mismatch; without them the kinds are shuffled
+    and the first that applies is used, as every set did before brief 06.
+    """
     cents = sample_cents(r)
     if kind is not None:
         for _ in range(100):
@@ -222,7 +249,11 @@ def sample_amount(r, mismatch_share=MISMATCH_SHARE, kind=None) -> Amount:
     if r.random() >= mismatch_share:
         return Amount(cents, cents, None)
     kinds = list(MISMATCH_KINDS)
-    r.shuffle(kinds)
+    if weights is not None:
+        first = weighted(r, weights)
+        kinds = [first] + [k for k in kinds if k != first]
+    else:
+        r.shuffle(kinds)
     for kind in kinds:
         fig = mismatch_cents(cents, kind, r)
         if fig is not None:

@@ -29,21 +29,23 @@ python -m checkgen.printsheet --src data/sets/development_clean --out data/print
 python -m checkgen.sethashes training calibration probes test development development_clean
 ```
 
-Sets (`checkgen/sets.py`): `training`, `calibration` (first 200 calibration units), `probes` (last 100 calibration units, every check mismatched), `test`, `development`. The holdout is refused until a later brief enables it. A check is a pure function of the set, the unit's position in its manifest, the check's index in the unit, and the sealed seed. `--clean` skips the camera step and writes 300 dpi PNGs. The first run builds a case-shape reference from the donor writers' alphabet boxes and caches it in `data/index/case_bank.npz`. The Node fixtures are regenerated with `python -m checkgen.amounts --fixture node/test/fixtures/amounts.json` and `python -m checkgen.dates --fixture node/test/fixtures/dates.json`.
+Sets (`checkgen/sets.py`): `training`, `calibration` (first 200 calibration units), `probes` (last 100 calibration units, every check mismatched), `test`, `development`. Some settings apply to the training set only (brief 06): years 1990–2025 and 2028–2040, one photo in ten upside down, half of the mismatches one changed digit, more of the harder figure layouts, one payee in five made of random syllables, and CVL words that keep their i dots and t bars. The evaluation sets keep their old settings and draws, so they render byte for byte as before. The holdout is refused until a later brief enables it. A check is a pure function of the set, the unit's position in its manifest, the check's index in the unit, and the sealed seed. `--clean` skips the camera step and writes 300 dpi PNGs. The first run builds a case-shape reference from the donor writers' alphabet boxes and caches it in `data/index/case_bank.npz`. The Node fixtures are regenerated with `python -m checkgen.amounts --fixture node/test/fixtures/amounts.json` and `python -m checkgen.dates --fixture node/test/fixtures/dates.json`.
 
 ## Training
 
 ```
 export HSA_ENABLE_DXG_DETECTION=1
-python -m training.train --model qwen3.5-2b --units 384           # adapter to models/05/<model>/adapter
-python -m training.generate --model qwen3.5-2b --set development --prompts full     # or --prompts split
-python -m training.generate --model qwen3.5-2b --base --set development --prompts full --subset one-per-unit
-python -m training.generate --model qwen3.5-2b --set probes --prompts split --subset first200
-python -m training.evaluate                                        # tables and errors under runs/05/eval/
+python -m training.train --model qwen3-vl-2b --passes 2                    # adapter to models/06/<model>/adapter
+python -m training.generate --set development --modes ABC                  # whole photo, three steps (own boxes, label boxes)
+python -m training.generate --set probes --modes AB
+python -m training.evaluate                                                # tables and errors under runs/06/eval/
 ```
 
-- Prompts are read from `node/prompts.json` and the output key order from `node/pipeline.js`, so the model is trained on what the Node layer sends.
-- Each image is capped at 1,280 visual tokens (`training/images.py`), the same in training and generation.
+- Five tasks, each with its own prompt in `node/prompts.json`: `full` (all twelve fields), `locate` (boxes for the MICR line and the two amounts, in thousandths of the image), and `micr_crop`, `amount_numeric_crop`, `amount_written_crop` (a crop of that field). Each training check gives one example per pass on a seeded task: full 40%, the others 15% each (`training/examples.py`).
+- Reading a check takes three steps: the whole photo, then locate, then the three crops, whose readings replace the whole photo's MICR fields and amounts (`training/reading.py`). Where a box or a crop reading is missing, the whole-photo reading stays.
+- Crops are cut from the original photo and scaled to about 256 visual tokens, the same rule in training and reading; in training their margins are random, and an amount crop never shows the other amount (`training/crops.py`).
+- Prompts are read from `node/prompts.json` and the output key order from `node/pipeline.js`, so the model is trained on what the Node layer sends. The Node layer still sends only the full prompt.
+- Each whole photo is capped at 1,280 visual tokens (`training/images.py`), the same in training and generation.
 - `training/rules.py` is a Python port of `numericCents`, `writtenCents` and `isoDate`; `tests/test_training_rules.py` holds it to the Node fixtures.
 - Only the training, development and probe sets can be opened (`training/sets.py`).
 - On this machine (ROCm under WSL), the vision patch embedding runs as a matrix multiply, since MIOpen re-tunes the Conv3d for every image size. PyTorch's allocator is capped below the card's free memory, since an overflow otherwise spills into shared memory and the run stalls without an error.

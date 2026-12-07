@@ -183,18 +183,19 @@ def compose_print(text: str, hand, style: Style, r) -> Line:
     return _finish(parts, "".join(drawn), x - style.gap * cap, cap, loop_min)
 
 
-def compose_words(text: str, hand, style: Style, r, pen_px: float = 0.0) -> Line:
+def compose_words(text: str, hand, style: Style, r, pen_px: float = 0.0, marks: bool = False) -> Line:
     """Cursive words from CVL samples, each scaled so its body matches the writer's x-height.
 
     A word whose smallest loop would close under a pen pen_px wide is drawn
-    larger, up to WORD_GROWTH times, so the loop stays open.
+    larger, up to WORD_GROWTH times, so the loop stays open. With marks, the
+    words keep their i dots and t bars (strokes.with_marks; training only).
     """
     target = style.x_ratio * style.cap_px
     x, parts, loop_min, smallest = 0.0, [], math.inf, math.inf
     for i, word in enumerate(text.split(" ")):
         if i:
             x += style.word_gap * style.cap_px * (1 + r.normal(0, style.jitter_gap))
-        s = hand.word(word, r)
+        s = hand.word(word, r, marks) if marks else hand.word(word, r)
         core_top, core_bottom = s.core
         scale = target / max(core_bottom - core_top, 1.0) * (1 + r.normal(0, style.jitter_size))
         if s.loops and pen_px:
