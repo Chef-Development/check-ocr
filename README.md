@@ -10,6 +10,7 @@ Self-hosted check reader. A photo of a check goes in, structured fields come out
 | `reports/` | The report each session writes when it finishes |
 | `node/` | Inference layer: rule checks, the model call, and the demo page |
 | `checkgen/` | Check generator: handwriting index (`index.py`), sealed writer splits (`splits.py`), and the synthetic check renderer (`render.py`, see below) |
+| `sets.sha256` | Check count and labels hash of each rendered set (the sets themselves stay private) |
 | `tests/` | Python tests, run with `python -m unittest` |
 | `scripts/` | GPU smoke and speed test (`smoke_finetune.py`) |
 | `datasets.md` | Source, license, and checksum of every dataset used |
@@ -19,11 +20,15 @@ Self-hosted check reader. A photo of a check goes in, structured fields come out
 
 ```
 python -m checkgen.fonts fetch                      # once: fonts into data/fonts/, hash-checked
-python -m checkgen.render --set training --count 300 --out data/sets/sample
+python -m checkgen.render --set training --count 300 --per-unit 3 --out data/sets/sample
 python -m checkgen.review --src data/sets/sample --out runs/samples
+python -m checkgen.render --set development --out data/sets/development           # a whole set
+python -m checkgen.render --set development --clean --out data/sets/development_clean
+python -m checkgen.printsheet --src data/sets/development_clean --out data/print/development.pdf
+python -m checkgen.sethashes training calibration probes test development development_clean
 ```
 
-A check is a pure function of the set, the unit's position in its manifest, the check's index in the unit, and the sealed seed. `--clean` skips the camera step. `node/test/fixtures/amounts.json` is regenerated with `python -m checkgen.amounts --fixture node/test/fixtures/amounts.json`.
+Sets (`checkgen/sets.py`): `training`, `calibration` (first 200 calibration units), `probes` (last 100 calibration units, every check mismatched), `test`, `development`. The holdout is refused until a later brief enables it. A check is a pure function of the set, the unit's position in its manifest, the check's index in the unit, and the sealed seed. `--clean` skips the camera step and writes 300 dpi PNGs. The first run builds a case-shape reference from the donor writers' alphabet boxes and caches it in `data/index/case_bank.npz`. The Node fixtures are regenerated with `python -m checkgen.amounts --fixture node/test/fixtures/amounts.json` and `python -m checkgen.dates --fixture node/test/fixtures/dates.json`.
 
 ## Data policy
 

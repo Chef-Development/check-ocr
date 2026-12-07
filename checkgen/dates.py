@@ -1,12 +1,24 @@
 """Check dates and the ways people write them.
 
 Every format parses under isoDate in node/rules.js, month first. The years
-2026 and 2027 are kept for evaluation; training never draws them.
+2026 and 2027 are kept for evaluation; training never draws them. Two formats
+(EVALUATION_ONLY_FORMATS) are never used in training; evaluation sets write
+them on a share of their checks, which are marked unseen_format.
+
+Usage (the fixture for node/test/dates.test.js):
+    python -m checkgen.dates --fixture node/test/fixtures/dates.json
 """
 
+import argparse
 import datetime as dt
+import json
+import sys
+from pathlib import Path
 
-from checkgen.seeding import weighted
+from checkgen.seeding import rng, weighted
+
+FIXTURE_SEED = "date-fixture-public"   # the sealed seed is never used for committed output
+FIXTURE_PER_FORMAT = 40
 
 YEARS = {
     "training": tuple(range(2016, 2026)),
@@ -22,6 +34,7 @@ FORMATS = {
     "month d, yyyy": 0.12, "mon d, yyyy": 0.06, "mon. d, yyyy": 0.03,
     "month dth, yyyy": 0.03, "d month yyyy": 0.04,
 }
+EVALUATION_ONLY_FORMATS = {"dth month yyyy": 0.5, "mm.dd.yyyy": 0.5}
 
 
 def _ordinal(d: int) -> str:
@@ -60,6 +73,10 @@ def format_date(d: dt.date, fmt: str) -> str:
         return f"{MONTHS[m - 1]} {day}{_ordinal(day)}, {y}"
     if fmt == "d month yyyy":
         return f"{day} {MONTHS[m - 1]} {y}"
+    if fmt == "dth month yyyy":
+        return f"{day}{_ordinal(day)} {MONTHS[m - 1]} {y}"
+    if fmt == "mm.dd.yyyy":
+        return f"{m:02d}.{day:02d}.{y}"
     raise ValueError(f"unknown date format {fmt!r}")
 
 
@@ -70,5 +87,33 @@ def sample_date(r, half: str) -> dt.date:
     return start + dt.timedelta(days=int(r.integers((dt.date(y, 12, 31) - start).days + 1)))
 
 
-def sample_format(r) -> str:
-    return weighted(r, FORMATS)
+def sample_format(r, unseen=False) -> str:
+    return weighted(r, EVALUATION_ONLY_FORMATS if unseen else FORMATS)
+
+
+def fixture(per_format: int = FIXTURE_PER_FORMAT, seed=FIXTURE_SEED):
+    """Dates in every format, training and evaluation-only, in every case style."""
+    from checkgen.casing import STYLES, apply
+    out = []
+    for fmt in list(FORMATS) + list(EVALUATION_ONLY_FORMATS):
+        for i in range(per_format):
+            r = rng(seed, fmt, i)
+            d = sample_date(r, "training" if i % 2 else "evaluation")
+            out.append({"text": apply(format_date(d, fmt), STYLES[i % len(STYLES)]), "iso": d.isoformat(),
+                        "format": fmt, "unseen_format": fmt in EVALUATION_ONLY_FORMATS})
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Write the date fixture for node/test/dates.test.js")
+    ap.add_argument("--fixture", type=Path, required=True)
+    args = ap.parse_args(argv)
+    samples = fixture()
+    args.fixture.parent.mkdir(parents=True, exist_ok=True)
+    args.fixture.write_text("[\n" + ",\n".join(json.dumps(x) for x in samples) + "\n]\n")
+    print(f"wrote {len(samples)} samples to {args.fixture}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,9 +1,10 @@
 """Simulate a phone photo of a flat check.
 
-The check is laid on a surface drawn in code and seen in perspective, with a
-small rotation (a few upside down), a lighting gradient, sometimes a soft
-shadow or glare, mild blur, sensor noise and JPEG compression. Every range is
-in CAMERA. The returned homography maps check pixels to photo pixels, so label
+The check is laid on a surface drawn in code (half of them plain neutral
+ones) and seen in perspective, filling up to 95% of the frame but always
+wholly in it, with a small rotation (a few upside down), a lighting gradient,
+sometimes a soft shadow or glare, mild blur, sometimes defocus or motion blur,
+sensor noise and JPEG compression. Every range is in CAMERA. The returned homography maps check pixels to photo pixels, so label
 geometry follows the warp.
 """
 
@@ -19,12 +20,12 @@ from checkgen.seeding import weighted
 CAMERA = {
     "long_side_px": (1280, 1920),
     "aspect": {4 / 3: 0.75, 16 / 9: 0.25},          # width / height of the photo
-    "check_fill": (0.68, 0.92),                     # check width / photo width, before rotation
+    "check_fill": (0.6, 0.95),                      # check width / photo width, before rotation
     "rotation_deg": (-7.0, 7.0),
     "upside_down_share": 0.03,
     "perspective": (0.0, 0.06),                     # corner shift / check width
     "centre_offset": (-0.05, 0.05),                 # fraction of the photo size
-    "margin": 0.02,                                 # the whole check stays this far inside the frame
+    "margin": 0.004,                                # the whole check stays this far inside the frame
     "drop_shadow": (0.15, 0.4),
     "light_gradient": ((0.62, 0.9), (0.98, 1.1)),  # (darkest corner, brightest corner) multipliers
     "shadow_share": 0.4,
@@ -32,10 +33,16 @@ CAMERA = {
     "glare_share": 0.18,
     "glare_strength": (0.2, 0.55),
     "blur_sigma": (0.0, 1.1),
+    "defocus_share": 0.3,
+    "defocus_radius_px": (0.8, 2.2),                # disk kernel
+    "motion_share": 0.2,
+    "motion_length_px": (1.5, 6.0),                 # line kernel, any direction
     "noise_sigma": (1.0, 5.0),                      # on the 0-255 scale
-    "jpeg_quality": (68, 92),
+    "jpeg_quality": (40, 92),
 }
-SURFACES = {"wood": 0.3, "desk": 0.25, "granite": 0.15, "fabric": 0.15, "dark": 0.15}
+# Half are plain neutral surfaces: white, grey, black and light wood.
+SURFACES = {"wood": 0.15, "desk": 0.12, "granite": 0.08, "fabric": 0.08, "dark": 0.07,
+            "white": 0.14, "grey": 0.14, "black": 0.1, "light wood": 0.12}
 
 
 def _u(r, key):
@@ -43,12 +50,20 @@ def _u(r, key):
     return float(r.uniform(lo, hi))
 
 
-def surface(r, w, h) -> np.ndarray:
+def surface(r, w, h):
+    """(float RGB image, kind) of a surface drawn in code."""
     kind = weighted(r, SURFACES)
     noise = lambda cell: cv2.resize(r.random((h // cell + 2, w // cell + 2)).astype(np.float32), (w, h),  # noqa: E731
                                     interpolation=cv2.INTER_CUBIC)
-    if kind == "wood":
-        base = np.asarray([r.uniform(0.45, 0.7), r.uniform(0.3, 0.45), r.uniform(0.15, 0.28)], np.float32)
+    if kind in ("white", "grey", "black"):
+        level = {"white": (0.86, 0.98), "grey": (0.4, 0.7), "black": (0.03, 0.12)}[kind]
+        base = np.float32(r.uniform(*level)) * (1 + r.normal(0, 0.015, 3)).astype(np.float32)
+        img = base * (0.97 + 0.03 * noise(8)[..., None] + 0.02 * noise(200)[..., None])
+    elif kind in ("wood", "light wood"):
+        if kind == "wood":
+            base = np.asarray([r.uniform(0.45, 0.7), r.uniform(0.3, 0.45), r.uniform(0.15, 0.28)], np.float32)
+        else:
+            base = np.asarray([r.uniform(0.8, 0.9), r.uniform(0.66, 0.76), r.uniform(0.48, 0.6)], np.float32)
         y = np.arange(h, dtype=np.float32)[:, None]
         warp = 25 * noise(120) + 6 * cv2.resize(r.random((h // 2 + 2, 12)).astype(np.float32), (w, h))
         grain = np.sin((y + warp) * r.uniform(0.35, 0.8)) * 0.5 + 0.5
@@ -69,7 +84,23 @@ def surface(r, w, h) -> np.ndarray:
     else:
         base = np.asarray(r.uniform(0.05, 0.2, 3), np.float32)
         img = base * (0.9 + 0.2 * noise(5)[..., None])
-    return np.clip(img, 0, 1).astype(np.float32)
+    return np.clip(img, 0, 1).astype(np.float32), kind
+
+
+def _disk(radius):
+    n = int(np.ceil(radius))
+    y, x = np.mgrid[-n:n + 1, -n:n + 1]
+    k = np.clip(radius + 0.5 - np.hypot(x, y), 0, 1).astype(np.float32)
+    return k / k.sum()
+
+
+def _line(length, angle):
+    n = int(np.ceil(length / 2)) + 1
+    k = np.zeros((2 * n + 1, 2 * n + 1), np.float32)
+    dx, dy = math.cos(angle) * length / 2, math.sin(angle) * length / 2
+    cv2.line(k, (round((n - dx) * 8), round((n - dy) * 8)), (round((n + dx) * 8), round((n + dy) * 8)),
+             1.0, 1, cv2.LINE_AA, shift=3)
+    return k / k.sum()
 
 
 def _place(r, cw, ch, W, H):
@@ -117,7 +148,7 @@ def photograph(check: np.ndarray, r):
     paper = cv2.warpPerspective(small, warp, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
     mask = cv2.warpPerspective(np.ones(small.shape[:2], np.float32), warp, (W, H), flags=cv2.INTER_LINEAR)
 
-    photo = surface(r, W, H)
+    photo, kind = surface(r, W, H)
     shift = np.float32([[1, 0, r.uniform(-12, 12)], [0, 1, r.uniform(4, 18)]])
     drop = cv2.GaussianBlur(cv2.warpAffine(mask, shift, (W, H)), (0, 0), r.uniform(6, 16))
     photo *= 1 - _u(r, "drop_shadow") * drop[..., None]
@@ -130,7 +161,8 @@ def photograph(check: np.ndarray, r):
     lo, hi = r.uniform(lo_a, lo_b), r.uniform(hi_a, hi_b)
     photo *= (lo + (hi - lo) * t)[..., None]
 
-    info = {"rotation_deg": round(angle, 1), "upside_down": abs(angle) > 90, "shadow": False, "glare": False}
+    info = {"surface": kind, "check_fill": round(edge / W, 3), "rotation_deg": round(angle, 1),
+            "upside_down": abs(angle) > 90, "shadow": False, "glare": False, "defocus_px": None, "motion_px": None}
     if r.random() < CAMERA["shadow_share"]:
         blob = np.zeros((H, W), np.float32)
         pts = np.c_[r.uniform(-0.3, 1.3, 6) * W, r.uniform(-0.3, 1.3, 6) * H].astype(np.int32)
@@ -150,6 +182,14 @@ def photograph(check: np.ndarray, r):
     sigma = _u(r, "blur_sigma")
     if sigma > 0.2:
         photo = cv2.GaussianBlur(photo, (0, 0), sigma)
+    if r.random() < CAMERA["defocus_share"]:
+        radius = _u(r, "defocus_radius_px")
+        photo = cv2.filter2D(photo, -1, _disk(radius), borderType=cv2.BORDER_REFLECT)
+        info["defocus_px"] = round(radius, 2)
+    if r.random() < CAMERA["motion_share"]:
+        length = _u(r, "motion_length_px")
+        photo = cv2.filter2D(photo, -1, _line(length, r.uniform(0, math.pi)), borderType=cv2.BORDER_REFLECT)
+        info["motion_px"] = round(length, 2)
     noise = r.normal(0, _u(r, "noise_sigma") / 255, (H, W, 1)) + r.normal(0, 0.004, (H, W, 3))
     photo = np.clip((photo + noise) * 255 + 0.5, 0, 255).astype(np.uint8)
     info["jpeg_quality"] = int(r.integers(CAMERA["jpeg_quality"][0], CAMERA["jpeg_quality"][1] + 1))
@@ -162,9 +202,9 @@ def jpeg(img: np.ndarray, quality: int) -> bytes:
     return buf.getvalue()
 
 
-def png(img: np.ndarray) -> bytes:
+def png(img: np.ndarray, dpi=300) -> bytes:
     buf = io.BytesIO()
-    Image.fromarray(img).save(buf, format="PNG")
+    Image.fromarray(img).save(buf, format="PNG", dpi=(dpi, dpi))
     return buf.getvalue()
 
 

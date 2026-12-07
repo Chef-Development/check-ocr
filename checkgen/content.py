@@ -1,8 +1,11 @@
 """What one check says: printed details, handwritten fields, true values and case styles.
 
 Hand-printed fields follow the case policy in casing.py against the letters
-the unit's NIST writer actually has. Names, memos and years come only from
-the given half ("training" or "evaluation").
+the unit's NIST writer actually has; letters still missing are borrowed from a
+donor when the check is drawn. Names, memos and years come only from the given
+half ("training" or "evaluation"). Rules carries what differs between sets:
+the mismatch share or a forced mismatch kind, and whether the check is written
+in a format training never sees.
 """
 
 import datetime as dt
@@ -18,6 +21,14 @@ UNSIGNED_SHARE = 0.03
 MISSING_SHARE = {"date": 0.02, "payee": 0.02, "amount_written": 0.02}
 MEMO_SOURCES = {"cvl": 0.5, "cvl_digits": 0.15, "nist": 0.35}
 MAX_TRIES = 200
+UNSEEN_FIELDS = {"date": 2 / 3, "amount_written": 1 / 3}   # one held-out format each, per format
+
+
+@dataclass(frozen=True)
+class Rules:
+    mismatch_share: float = amounts.MISMATCH_SHARE
+    mismatch_kind: object = None    # forces this kind of mismatch on every check (probes)
+    unseen: bool = False            # write one field in an evaluation-only format
 
 
 @dataclass
@@ -40,16 +51,21 @@ class Content:
     check_number: object = None
     fraction: object = None
     cases: dict = field(default_factory=dict)   # field -> case style, for fields with letters
-    mixed_case: bool = False
+    unseen_format: object = None                # name of the evaluation-only format used, if any
 
 
 def _pick_style(r, styles):
     return weighted(r, {s: casing.STYLE_WEIGHTS[s] for s in styles})
 
 
-def cased(r, have, make_text):
-    """Draw texts until one is fully covered by a case style; (styled text, style or None)."""
-    for _ in range(MAX_TRIES):
+def cased(r, have, make_text, tries=MAX_TRIES):
+    """(styled text, style or None) for the first of up to `tries` texts a style covers.
+
+    When none is covered, the first text is written in the style missing the
+    fewest letters; the drawing borrows those letters from a donor, in that case.
+    """
+    first = None
+    for _ in range(tries):
         text = make_text()
         if not casing.letters(text):
             return text, None
@@ -57,21 +73,15 @@ def cased(r, have, make_text):
         if styles:
             style = _pick_style(r, styles)
             return casing.apply(text, style), style
-    raise ValueError("no text could be written in a single case by this writer")
+        first = first or text
+    style = casing.fewest_missing(first, have)
+    return casing.apply(first, style), style
 
 
-def amount_words(r, have, cents, tries=12):
-    """(text, style, mixed): another phrasing is tried before letters are borrowed."""
-    forms = [amounts.words_form(cents, r) for _ in range(tries)]
-    for text in forms:
-        styles = casing.covered_styles(text, have)
-        if styles:
-            style = _pick_style(r, styles)
-            return casing.apply(text, style), style, False
-    text = forms[0]
-    style = min(casing.STYLES, key=lambda s: casing.missing(text, s, have))
-    out, mixed = casing.borrow(text, style, have)
-    return out, style, mixed
+def amount_words(r, have, cents, tries=12, unseen=False):
+    """(text, style): other phrasings are tried before letters are borrowed."""
+    form = amounts.unseen_words_form if unseen else amounts.words_form
+    return cased(r, have, lambda: form(cents, r), tries)
 
 
 # ------------------------------------------------------------------ names
@@ -153,26 +163,37 @@ def memo(r, half, hand):
 
 # ------------------------------------------------------------------ the check
 
-def sample(r, half: str, hand, business_check: bool, plain: bool) -> Content:
+def sample(r, half: str, hand, business_check: bool, plain: bool, rules: Rules = Rules()) -> Content:
     have = hand.letters
-    amt = amounts.sample_amount(r)
+    amt = amounts.sample_amount(r, rules.mismatch_share, rules.mismatch_kind)
     missing = {k: r.random() < p for k, p in MISSING_SHARE.items()}
+    if rules.mismatch_kind is not None:
+        missing["amount_written"] = False   # a forced mismatch needs both amounts
     if missing["amount_written"]:
         amt = amounts.Amount(amt.cents, amt.cents, None)
+    unseen = None
+    if rules.unseen:
+        options = {k: w for k, w in UNSEEN_FIELDS.items() if not missing[k]}
+        unseen = weighted(r, options) if options else None
 
-    cases, mixed = {}, False
+    cases = {}
     figures, style = cased(r, have, lambda: amounts.figures_form(amt.figure_cents, r, dollar_sign=plain))
     if style:
         cases["amount_numeric"] = style
     words = None
     if not missing["amount_written"]:
-        words, style, mixed = amount_words(r, have, amt.cents)
+        words, style = amount_words(r, have, amt.cents, unseen=unseen == "amount_written")
         cases["amount_written"] = style
 
     date = date_text = None
+    unseen_format = amounts.EVALUATION_ONLY_PHRASING if unseen == "amount_written" else None
     if not missing["date"]:
         date = dates.sample_date(r, half)
-        date_text, style = cased(r, have, lambda: dates.format_date(date, dates.sample_format(r)))
+        fmt = dates.sample_format(r, unseen=unseen == "date")
+        if unseen == "date":
+            unseen_format = fmt
+        date_text, style = cased(r, have, lambda: dates.format_date(
+            date, fmt if unseen == "date" else dates.sample_format(r)))
         if style:
             cases["date"] = style
 
@@ -189,7 +210,7 @@ def sample(r, half: str, hand, business_check: bool, plain: bool) -> Content:
                 cases["memo"] = style
 
     c = Content(amt, figures, words, date, date_text, payee_text, memo_text, memo_source,
-                signed=r.random() >= UNSIGNED_SHARE, cases=cases, mixed_case=mixed)
+                signed=r.random() >= UNSIGNED_SHARE, cases=cases, unseen_format=unseen_format)
     if plain:
         return c
     c.payer_name = business(r, half) if business_check else person(r, half)

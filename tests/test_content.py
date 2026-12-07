@@ -65,6 +65,28 @@ class AmountTests(unittest.TestCase):
             self.assertEqual(figures_cents(amounts.figures_form(a.figure_cents, r, dollar_sign=i % 2)),
                              a.figure_cents)
 
+    def test_unseen_phrasing_has_no_and_before_the_cents(self):
+        for i in range(500):
+            r = rng(TEST_SEED, "unseen", i)
+            cents = amounts.sample_cents(r)
+            text = amounts.unseen_words_form(cents, r)
+            self.assertRegex(text, r"^[a-z -]+ (\d\d|xx|no)/100( dollars)?$")
+            self.assertNotIn(" and ", f" {text} ".split("/")[0][-6:])
+            self.assertFalse(text.split("/")[0].rsplit(" ", 2)[-2] == "and", text)
+            if cents % 100:
+                self.assertIn(f"{cents % 100:02d}/100", text)
+        for i in range(500):   # the training phrasings always put "and" before a fraction
+            text = amounts.words_form(int(rng(TEST_SEED, "c", i).integers(100, 10 ** 6)), rng(TEST_SEED, "w", i))
+            if "/100" in text:
+                self.assertRegex(text, r" and \S+/100")
+
+    def test_forced_kind(self):
+        for kind in amounts.MISMATCH_KINDS:
+            for i in range(200):
+                a = amounts.sample_amount(rng(TEST_SEED, "forced", kind, i), kind=kind)
+                self.assertEqual(a.mismatch, kind)
+                self.assertNotEqual(a.figure_cents, a.cents)
+
     def test_number_words(self):
         self.assertEqual(amounts.number_words(1250, hundreds_style=True), "twelve hundred fifty")
         self.assertEqual(amounts.number_words(1250), "one thousand two hundred fifty")
@@ -95,6 +117,17 @@ class DateTests(unittest.TestCase):
         self.assertEqual(set(expected), set(dates.FORMATS))
         for fmt, text in expected.items():
             self.assertEqual(dates.format_date(d, fmt), text)
+        unseen = {"dth month yyyy": "2nd September 2023", "mm.dd.yyyy": "09.02.2023"}
+        self.assertEqual(set(unseen), set(dates.EVALUATION_ONLY_FORMATS))
+        for fmt, text in unseen.items():
+            self.assertEqual(dates.format_date(d, fmt), text)
+
+    def test_evaluation_only_formats_never_reach_training(self):
+        self.assertTrue(set(dates.FORMATS).isdisjoint(dates.EVALUATION_ONLY_FORMATS))
+        r = rng(TEST_SEED, "formats")
+        self.assertTrue({dates.sample_format(r) for _ in range(3000)}.isdisjoint(dates.EVALUATION_ONLY_FORMATS))
+        self.assertEqual({dates.sample_format(r, unseen=True) for _ in range(200)},
+                         set(dates.EVALUATION_ONLY_FORMATS))
 
 
 class NameListTests(unittest.TestCase):
@@ -137,6 +170,11 @@ class NameListTests(unittest.TestCase):
 class CasePolicyTests(unittest.TestCase):
     def test_styles(self):
         self.assertEqual(casing.apply("twenty-one and xx/100", "capitalized"), "Twenty-one And xx/100")
+        self.assertEqual(casing.apply("2nd september 2026", "capitalized"), "2nd September 2026")
+        for good in ("FIFTY", "fifty", "Fifty", "LLC", "xx/100", "5th", "Twenty-one", "$1,250.00"):
+            self.assertTrue(casing.word_case_ok(good), good)
+        for bad in ("FIFTy", "HartFord", "TowINg", "5Th", "fIFTY"):
+            self.assertFalse(casing.word_case_ok(bad), bad)
         self.assertEqual(casing.apply("Maple Plumbing LLC", "capitalized"), "Maple Plumbing LLC")
         self.assertEqual(casing.apply("Maple Plumbing LLC", "lower"), "maple plumbing llc")
 
@@ -144,34 +182,63 @@ class CasePolicyTests(unittest.TestCase):
         hand = SyntheticHand(ALL_CHARS - set("EGT"))   # small letters always cover amount words
         r = rng(TEST_SEED, "cases")
         for i in range(300):
-            text, style, mixed = content.amount_words(r, hand.letters, int(r.integers(100, 900000)))
-            self.assertFalse(mixed)
+            text, style = content.amount_words(r, hand.letters, int(r.integers(100, 900000)))
             self.assertLessEqual(casing.letters(text), hand.letters)
             self.assertEqual(text, casing.apply(text, style))
 
-    def test_mixes_only_when_no_style_covers(self):
+    def test_words_never_mix_cases(self):
         have = ALL_CHARS - {"N", "e"}     # "one", "nine", "seven" need N or e in every style
         r = rng(TEST_SEED, "borrow")
-        mixed_count = 0
+        borrowing = 0
         for i in range(300):
-            text, style, mixed = content.amount_words(r, have, int(r.integers(100, 900000)))
-            self.assertLessEqual(casing.letters(text), have)
-            if mixed:
-                mixed_count += 1
-                self.assertEqual(casing.covered_styles(text.lower(), have), [], text)
-                self.assertNotEqual(text, casing.apply(text, style))
-            else:
-                self.assertEqual(text, casing.apply(text, style))
-        self.assertGreater(mixed_count, 0)
-        self.assertLess(mixed_count, 300)
+            text, style = content.amount_words(r, have, int(r.integers(100, 900000)))
+            self.assertEqual(text, casing.apply(text, style))
+            self.assertTrue(all(casing.word_case_ok(w) for w in text.split(" ")), text)
+            missing = casing.letters(text) - have
+            if missing:
+                borrowing += 1
+                plain = text.lower()
+                self.assertEqual(casing.covered_styles(plain, have), [], text)
+                self.assertEqual(len(missing), min(casing.missing(plain, s, have) for s in casing.STYLES))
+        self.assertGreater(borrowing, 0)
+        self.assertLess(borrowing, 300)
 
-    def test_payees_are_redrawn_not_mixed(self):
+    def test_payees_are_redrawn_before_borrowing(self):
         have = ALL_CHARS - {"A", "e"}          # capitals need A, small letters need e, often
         r = rng(TEST_SEED, "payees")
         for _ in range(300):
             text, style = content.cased(r, have, lambda: content.payee(r, "training"))
             self.assertEqual(text, casing.apply(text, style))
             self.assertLessEqual(casing.letters(text), have)
+
+
+class RulesTests(unittest.TestCase):
+    def test_probe_rules_force_every_kind(self):
+        hand = SyntheticHand()
+        for i, kind in enumerate(amounts.MISMATCH_KINDS * 25):
+            rules = content.Rules(1.0, kind, unseen=False)
+            c = content.sample(rng(TEST_SEED, "probe", i), "evaluation", hand, False, False, rules)
+            self.assertEqual(c.amount.mismatch, kind)
+            self.assertIsNotNone(c.amount_written)
+
+    def test_unseen_formats_only_when_asked(self):
+        hand = SyntheticHand()
+        seen = set()
+        for i in range(400):
+            c = content.sample(rng(TEST_SEED, "seen", i), "training", hand, False, False, content.Rules())
+            self.assertIsNone(c.unseen_format)
+            u = content.sample(rng(TEST_SEED, "unseen", i), "evaluation", hand, False, False,
+                               content.Rules(0.05, None, unseen=True))
+            if u.date_text is None and u.amount_written is None:
+                continue
+            self.assertIsNotNone(u.unseen_format)
+            seen.add(u.unseen_format)
+            if u.unseen_format == amounts.EVALUATION_ONLY_PHRASING:
+                self.assertNotRegex(u.amount_written.lower(), r" and \S+/100")
+                self.assertIn("/100", u.amount_written)
+            else:
+                self.assertEqual(u.date_text.lower(), dates.format_date(u.date, u.unseen_format).lower())
+        self.assertEqual(seen, set(dates.EVALUATION_ONLY_FORMATS) | {amounts.EVALUATION_ONLY_PHRASING})
 
 
 if __name__ == "__main__":

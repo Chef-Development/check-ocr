@@ -44,9 +44,9 @@ class Form:
 
 
 @functools.lru_cache(maxsize=64)
-def _background(seed: str, half: str, index: int, name: str, w: int, h: int,
+def _background(seed: str, owner: str, half: str, index: int, name: str, w: int, h: int,
                 paper: tuple, tint: tuple) -> np.ndarray:
-    pattern = backgrounds.draw(name, half, rng(seed, "background", half, index), w, h)[..., None]
+    pattern = backgrounds.draw(name, half, rng(seed, "background", owner, index), w, h)[..., None]
     p, t = np.asarray(paper, np.float32) / 255, np.asarray(tint, np.float32) / 255
     return p * pattern + t * (1 - pattern)
 
@@ -126,7 +126,7 @@ class _Painter:
 def draw_form(fam, content, seed: str) -> Form:
     w_in, h_in = fam.size_in
     w, h = round(px(w_in)), round(px(h_in))
-    bg = _background(seed, fam.half, fam.index, fam.background, w, h, fam.paper, fam.tint)
+    bg = _background(seed, fam.owner, fam.half, fam.index, fam.background, w, h, fam.paper, fam.tint)
     img = Image.fromarray((bg * 255).astype(np.uint8))
     p = _Painter(img, fam)
     p.border(w, h)

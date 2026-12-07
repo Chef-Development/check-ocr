@@ -18,6 +18,11 @@ def inside(points, w, h):
     return all(0 <= x <= w and 0 <= y <= h for x, y in points)
 
 
+def printed(checks):
+    """Checks with a printed form (one training check in ten is on plain paper)."""
+    return [c for c in checks if c.label["style"]["family"] != "plain_paper"]
+
+
 @unittest.skipUnless(HAVE_FONTS, "fonts not fetched")
 class CheckTests(unittest.TestCase):
     @classmethod
@@ -29,14 +34,16 @@ class CheckTests(unittest.TestCase):
 
     def test_label_has_every_field(self):
         lab = self.flat[0].label
-        for name in check.FIELDS + ["amount_cents", "date_iso", "mismatch", "geometry", "style", "unit"]:
+        for name in check.FIELDS + ["amount_cents", "date_iso", "mismatch", "unseen_format", "geometry", "style",
+                     "unit"]:
             self.assertIn(name, lab)
         self.assertEqual(set(lab["geometry"]["boxes"]), set(check.FIELDS) | {"micr_line"})
         self.assertEqual(lab["unit"], {"set": "training", "position": 1, "check": 0})
         self.assertNotIn("writer", str(lab).lower())
 
     def test_labels_equal_the_drawn_text(self):
-        for c in self.flat + self.photos:
+        self.assertGreaterEqual(len(printed(self.flat)), 18)
+        for c in printed(self.flat + self.photos):
             lab = c.label
             for name in PRINTED + HANDWRITTEN + ["memo"]:
                 if lab[name] is None:
@@ -88,7 +95,7 @@ class CheckTests(unittest.TestCase):
 
     def test_bottom_band_holds_only_the_micr_line(self):
         micr_fields = {"routing_number", "account_number", "micr_line"}
-        for c in self.flat:
+        for c in printed(self.flat):
             h = c.label["geometry"]["image_size"][1]
             limit = h - micr.CLEAR_BAND_IN * 300
             for name, quad in c.label["geometry"]["boxes"].items():
@@ -101,7 +108,7 @@ class CheckTests(unittest.TestCase):
     def test_sizes_and_families(self):
         sizes = {c.label["style"]["check_size"] for c in self.flat}
         self.assertEqual(sizes, {"personal", "business"})
-        for c in self.flat:
+        for c in printed(self.flat):
             fam = c.label["style"]["family"]
             self.assertTrue(fam.startswith("training-"))
             self.assertLess(int(fam.split("-")[1]), templates.FAMILY_COUNTS["training"])
@@ -121,7 +128,7 @@ class CheckTests(unittest.TestCase):
         hand = SyntheticHand(ALL_CHARS - set("EGT"), self.hand.vocabulary, self.hand.strings)
         for i in range(3):
             lab = check.make_check(TEST_SEED, "training", 5, i, hand, clean=True).label
-            self.assertFalse(lab["style"]["mixed_case"])
+            self.assertEqual(lab["style"]["borrowed_letters"], 0)
             for name, style in lab["style"]["case"].items():
                 if style:
                     self.assertFalse(set("EGT") & set(lab[name]), name)

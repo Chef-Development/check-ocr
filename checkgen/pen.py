@@ -5,8 +5,13 @@ check's resolution; the pen's ink is everything within its radius of a line
 (a distance transform), averaged back down, so edges are anti-aliased and every
 source gets the same stroke profile. Ink is then multiplied onto the form, so
 printed lines and patterns show through it.
+
+The pen is tied to the writing: fitted() thins it to stay under an eighth of
+the smallest capital height on the check, and, down to the finest pen, to keep
+the smallest loop open.
 """
 
+import dataclasses
 from dataclasses import dataclass
 
 import cv2
@@ -27,6 +32,8 @@ INKS = {
 }
 KINDS = {"ballpoint": 0.6, "gel": 0.25, "felt": 0.15}
 WIDTH_MM = {"ballpoint": (0.30, 0.55), "gel": (0.40, 0.75), "felt": (0.60, 1.00)}
+STROKE_PER_CAP = 1 / 8     # the stroke stays under this share of the capital height
+FINEST_MM = 0.25           # loops never make the pen thinner than this
 
 
 @dataclass(frozen=True)
@@ -51,6 +58,13 @@ def sample_pen(r, dpi=300) -> Pen:
     grain = float(r.uniform(0.15, 0.45) if kind == "ballpoint" else r.uniform(0.0, 0.12))
     color = tuple(float(np.clip(c + r.normal(0, 0.03), 0, 1)) for c in INKS[ink][0])
     return Pen(ink, color, kind, width, density, grain)
+
+
+def fitted(pen: Pen, cap_px: float, loop_px: float, loop_open: float, dpi=300) -> Pen:
+    """The pen, thinned if needed: under cap_px / 8, and loops loop_px across stay open."""
+    finest = FINEST_MM / 25.4 * dpi
+    width = min(pen.width_px, cap_px * STROKE_PER_CAP, max(finest, loop_px / loop_open))
+    return dataclasses.replace(pen, width_px=float(width))
 
 
 def draw_segments(canvas: np.ndarray, segments: np.ndarray):

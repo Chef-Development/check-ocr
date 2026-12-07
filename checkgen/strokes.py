@@ -5,6 +5,10 @@ cleaned of specks, and thinned to a one-pixel skeleton. The skeleton is kept as
 line segments between neighbouring pixels, so it can be scaled, slanted and
 re-inked by one pen model. Nothing of the source's ink colour, stroke width or
 paper survives.
+
+Pinholes (gaps inside a stroke smaller than a stroke width square) are filled
+before thinning. Every loop the skeleton still encloses is recorded with its
+size, so the pen and the scale can be chosen to keep it open.
 """
 
 from dataclasses import dataclass
@@ -19,6 +23,7 @@ class Strokes:
     width: float           # ink box size in source pixels
     height: float
     core: tuple            # (top, bottom) of the main body of the writing, for words; else (0, height)
+    loops: tuple = ()      # inscribed diameter of each enclosed loop, centre line to centre line, source pixels
 
 
 def binarize(gray: np.ndarray) -> np.ndarray:
@@ -83,6 +88,35 @@ def skeleton_segments(skel: np.ndarray) -> np.ndarray:
     return np.asarray(segs, np.float32).reshape(-1, 2, 2)
 
 
+def _holes(mask: np.ndarray):
+    """Labels of the background regions the ink encloses (4-connected), and their count."""
+    bg = (~mask).astype(np.uint8)
+    n, labels = cv2.connectedComponents(np.pad(bg, 1, constant_values=1), connectivity=4)
+    return labels[1:-1, 1:-1], n  # label of the outside (touching the padding) is 1
+
+
+def fill_pinholes(mask: np.ndarray, stroke_px: float) -> np.ndarray:
+    """Fill enclosed gaps smaller than a stroke-width square: scanning noise, not loops."""
+    labels, n = _holes(mask)
+    if n <= 2:
+        return mask
+    areas = np.bincount(labels.ravel(), minlength=n)
+    small = np.zeros(n, bool)
+    small[2:] = areas[2:] < max(4.0, stroke_px ** 2)
+    return mask | small[labels]
+
+
+def loop_sizes(skel: np.ndarray) -> tuple:
+    """Inscribed diameter of every region the skeleton encloses, measured to the centre line."""
+    labels, n = _holes(skel)
+    if n <= 2:
+        return ()
+    dist = cv2.distanceTransform((~skel).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    peak = np.zeros(n, np.float32)
+    np.maximum.at(peak, labels.ravel(), dist.ravel())
+    return tuple(sorted(float(2 * d) for d in peak[2:]))
+
+
 def core_band(mask: np.ndarray):
     """Rows holding the body of a word (x-height zone): where row ink reaches 35% of its peak."""
     rows = mask.sum(1).astype(float)
@@ -100,10 +134,15 @@ def from_mask(mask: np.ndarray, word=False) -> Strokes:
         raise ValueError("no ink in the sample")
     y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
     mask = mask[y0:y1, x0:x1]
-    segs = skeleton_segments(thin(mask))
+    skel = thin(mask)
+    filled = fill_pinholes(mask, mask.sum() / max(1, skel.sum()))
+    if filled.sum() != mask.sum():
+        skel_filled = thin(filled)
+        if skel_filled.any():  # filling can leave a ring with nothing to thin to; keep the ring then
+            mask, skel = filled, skel_filled
     h, w = mask.shape
     core = core_band(mask) if word else (0, h)
-    return Strokes(segs, float(w), float(h), core)
+    return Strokes(skeleton_segments(skel), float(w), float(h), core, loop_sizes(skel))
 
 
 def from_image(gray: np.ndarray, word=False) -> Strokes:

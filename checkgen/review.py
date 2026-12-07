@@ -26,7 +26,7 @@ def read_labels(src: Path):
 
 def name_of(label) -> str:
     u = label["unit"]
-    return f"{u['set']}-{u['position']:04d}-{u['check']}"
+    return f"{u['set']}-{u['position']:04d}-{u['check']:02d}"
 
 
 def image_of(src: Path, label) -> Path:
@@ -67,6 +67,14 @@ def overlay(src, lab, path):
     im.save(path, quality=90)
 
 
+def _quantiles(values):
+    if not values:
+        return None
+    q = np.percentile(values, [0, 50, 90, 100])
+    return {"min": round(float(q[0]), 3), "median": round(float(q[1]), 3), "p90": round(float(q[2]), 3),
+            "max": round(float(q[3]), 3), "mean": round(float(np.mean(values)), 3)}
+
+
 def stats(labels):
     n = len(labels)
     share = lambda c: {k: round(v / n, 4) for k, v in sorted(c.items(), key=lambda kv: str(kv[0]))}  # noqa: E731
@@ -77,25 +85,45 @@ def stats(labels):
         for field, style in lab["style"]["case"].items():
             if style:
                 cases[field][style] += 1
-    return {
+    borrowed = [lab["style"]["borrowed_letters"] for lab in labels]
+    photos = [lab["camera"] for lab in labels if lab["camera"]]
+    widths = collections.defaultdict(list)
+    for lab in labels:
+        widths[lab["style"]["pen"]["kind"]].append(lab["style"]["pen"]["width_mm"])
+    out = {
         "checks": n,
         "amount_bands": {b: round(bands[b] / n, 4) for b in BAND_NAMES},
         "mismatch_share_of_checks_with_both_amounts": round(
             sum(lab["mismatch"] is not None for lab in both) / max(1, len(both)), 4),
         "mismatch_kinds": dict(collections.Counter(lab["mismatch"] for lab in labels if lab["mismatch"])),
+        "plain_paper_share": round(sum(lab["style"]["family"] == "plain_paper" for lab in labels) / n, 4),
+        "families": sorted({lab["style"]["family"] for lab in labels}),
+        "borrowed_letters": {"mean_per_check": round(float(np.mean(borrowed)), 3),
+                             "share_of_checks_with_any": round(sum(b > 0 for b in borrowed) / n, 4),
+                             "max": max(borrowed)},
+        "unseen_format": dict(collections.Counter(lab["unseen_format"] for lab in labels if lab["unseen_format"])),
+        "unseen_format_share": round(sum(bool(lab["unseen_format"]) for lab in labels) / n, 4),
         "case_styles": {f: dict(c) for f, c in sorted(cases.items())},
-        "mixed_case_share": round(sum(lab["style"]["mixed_case"] for lab in labels) / n, 4),
         "memo_sources": share(collections.Counter(lab["style"]["memo_source"] for lab in labels)),
         "absent": {f: sum(lab[f] is None for lab in labels)
                    for f in ("date", "payee", "amount_written", "memo")},
         "unsigned": sum(not lab["signature_present"] for lab in labels),
         "check_sizes": dict(collections.Counter(lab["style"]["check_size"] for lab in labels)),
-        "families_used": len({lab["style"]["family"] for lab in labels}),
         "inks": dict(collections.Counter(lab["style"]["pen"]["ink"] for lab in labels)),
-        "pen_kinds": dict(collections.Counter(lab["style"]["pen"]["kind"] for lab in labels)),
-        "upside_down": sum(bool(lab["camera"] and lab["camera"]["upside_down"]) for lab in labels),
+        "pen_width_mm": {k: _quantiles(v) for k, v in sorted(widths.items())},
         "years": dict(sorted(collections.Counter(lab["date_iso"][:4] for lab in labels if lab["date_iso"]).items())),
     }
+    if photos:
+        m = len(photos)
+        out["camera"] = {
+            "surfaces": {k: round(v / m, 4) for k, v in sorted(collections.Counter(p["surface"] for p in photos).items())},
+            "check_fill": _quantiles([p["check_fill"] for p in photos]),
+            "jpeg_quality": _quantiles([p["jpeg_quality"] for p in photos]),
+            "defocus_share": round(sum(p["defocus_px"] is not None for p in photos) / m, 4),
+            "motion_share": round(sum(p["motion_px"] is not None for p in photos) / m, 4),
+            "upside_down": sum(p["upside_down"] for p in photos),
+        }
+    return out
 
 
 def main(argv=None):

@@ -7,6 +7,10 @@ Every form written here parses to the same cents under node/rules.js
 (numericCents for figures, writtenCents for words). When the two amounts
 differ, the words carry the true amount and the figures the altered one.
 Text is produced in lower case; casing.py applies the writer's case style.
+
+One phrasing is kept out of training: the cents fraction straight after the
+dollars, with no "and" ("two hundred six 82/100"). Evaluation sets use it on
+a share of their checks, which are marked unseen_format.
 """
 
 import argparse
@@ -33,6 +37,8 @@ BANDS = [
 BAND_NAMES = ["<=50", "50-100", "100-500", "500-1000", "1000-2500", "2500-5000", ">5000"]
 MISMATCH_SHARE = 0.20
 MISMATCH_KINDS = ("digit_changed", "digits_swapped", "factor_of_ten", "cents_differ")
+EVALUATION_ONLY_PHRASING = "fraction without and"
+FIXTURE_UNSEEN = 200   # samples of the evaluation-only phrasing added to the fixture
 
 ONES = "zero one two three four five six seven eight nine".split()
 TEENS = "ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
@@ -106,11 +112,23 @@ def number_words(n: int, hyphen=True, hundreds_style=False, and_after_hundred=Fa
     return " ".join(parts)
 
 
+def _head(dollars: int, r) -> str:
+    return number_words(dollars, hyphen=r.random() < 0.6, hundreds_style=r.random() < 0.5,
+                        and_after_hundred=r.random() < 0.15)
+
+
+def unseen_words_form(cents: int, r) -> str:
+    """The evaluation-only phrasing: the cents fraction follows the dollars with no "and"."""
+    dollars, c = divmod(cents, 100)
+    cents_text = f"{c:02d}" if c else weighted(r, {"00": 0.6, "no": 0.2, "xx": 0.2})
+    text = f"{_head(dollars, r)} {cents_text}/100"
+    return text + " dollars" if r.random() < 0.12 else text
+
+
 def words_form(cents: int, r) -> str:
     """One way a person writes the amount in words, in lower case."""
     dollars, c = divmod(cents, 100)
-    head = number_words(dollars, hyphen=r.random() < 0.6, hundreds_style=r.random() < 0.5,
-                        and_after_hundred=r.random() < 0.15)
+    head = _head(dollars, r)
     dollars_word = r.random() < 0.12
     if c == 0:
         tail = weighted(r, {"and 00/100": 0.40, "and no/100": 0.22, "and xx/100": 0.18,
@@ -191,8 +209,16 @@ class Amount:
     mismatch: object        # None or one of MISMATCH_KINDS
 
 
-def sample_amount(r, mismatch_share=MISMATCH_SHARE) -> Amount:
+def sample_amount(r, mismatch_share=MISMATCH_SHARE, kind=None) -> Amount:
+    """A true amount and its figures. With kind, the figures always differ in that way."""
     cents = sample_cents(r)
+    if kind is not None:
+        for _ in range(100):
+            fig = mismatch_cents(cents, kind, r)
+            if fig is not None:
+                return Amount(cents, fig, kind)
+            cents = sample_cents(r)
+        raise AssertionError(f"no amount admitted {kind}")
     if r.random() >= mismatch_share:
         return Amount(cents, cents, None)
     kinds = list(MISMATCH_KINDS)
@@ -206,19 +232,24 @@ def sample_amount(r, mismatch_share=MISMATCH_SHARE) -> Amount:
 
 # ------------------------------------------------------------------ fixture
 
-def fixture(count: int, seed=FIXTURE_SEED):
+def fixture(count: int, unseen: int = FIXTURE_UNSEEN, seed=FIXTURE_SEED):
+    """count samples of the training phrasings, then unseen samples of the evaluation-only one."""
     from checkgen.casing import STYLES, apply
     out = []
-    for i in range(count):
-        r = rng(seed, "amount", i)
+    for i in range(count + unseen):
+        held_out = i >= count
+        r = rng(seed, "amount-unseen" if held_out else "amount", i)
         a = sample_amount(r)
         style = choice(r, STYLES)
+        figures = figures_form(a.figure_cents, r)
+        words = (unseen_words_form if held_out else words_form)(a.cents, r)
         out.append({
-            "figures": apply(figures_form(a.figure_cents, r), style),
-            "words": apply(words_form(a.cents, r), style),
+            "figures": apply(figures, style),
+            "words": apply(words, style),
             "cents": a.cents,
             "figures_cents": a.figure_cents,
             "mismatch": a.mismatch,
+            "unseen_format": EVALUATION_ONLY_PHRASING if held_out else None,
         })
     return out
 
@@ -229,9 +260,10 @@ def main(argv=None):
     ap.add_argument("--count", type=int, default=1000)
     args = ap.parse_args(argv)
     args.fixture.parent.mkdir(parents=True, exist_ok=True)
-    rows = [json.dumps(s, ensure_ascii=False) for s in fixture(args.count)]
+    samples = fixture(args.count)
+    rows = [json.dumps(s, ensure_ascii=False) for s in samples]
     args.fixture.write_text("[\n" + ",\n".join(rows) + "\n]\n")
-    print(f"wrote {args.count} samples to {args.fixture}")
+    print(f"wrote {len(samples)} samples to {args.fixture}")
     return 0
 
 

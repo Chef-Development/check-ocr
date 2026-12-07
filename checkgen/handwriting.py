@@ -5,8 +5,12 @@ x from 0) at the writer's letter height, then placed in a field. Each
 character is a random sample of that writer's; letters keep a steady height
 per writer, with tall letters reaching cap height and descenders dropping
 below the baseline; spacing, baseline, size and slant jitter a little.
-Dollar signs, points, commas, slashes and dashes are drawn in code and inked
-by the same pen.
+Every drawn sample also gets its own small smooth warp, so a letter repeated
+from one sample never looks the same twice. Dollar signs, points, commas,
+slashes and dashes are drawn in code and inked by the same pen.
+
+A line records the capital height it was written at and the size of its
+smallest loop, so the check's pen can be kept thin enough for both.
 """
 
 import math
@@ -18,6 +22,9 @@ CODE_MARKS = set("$.,/-")
 ASCENDERS = set("bdfhkl")
 DESCENDERS = set("gpqy")
 DESCENT = 0.38  # descender depth, in cap heights
+WARP = {"rotation_deg": 2.5, "stretch": 0.04, "shear": 0.04, "wave": 0.025, "waves": 2}
+LOOP_OPEN = 1.6          # a loop stays open when it is this many pen widths across, centre line to centre line
+WORD_GROWTH = 1.5        # most a CVL word may grow beyond the writer's x-height to keep its loops open
 
 
 @dataclass(frozen=True)
@@ -57,6 +64,8 @@ class Line:
     width: float
     ascent: float          # highest ink above the baseline (positive)
     descent: float         # lowest ink below the baseline (positive)
+    cap: float = 0.0       # capital height the line was written at
+    loop_min: float = math.inf   # smallest loop across, centre line to centre line, in line pixels
 
 
 def _metrics(ch: str, x: float):
@@ -108,6 +117,31 @@ def _mark(ch: str, r):
     raise ValueError(f"no drawn mark for {ch!r}")
 
 
+def warp(segs: np.ndarray, size: float, r) -> np.ndarray:
+    """A small random rotation, stretch and shear about the sample's centre, plus a smooth wave.
+
+    The largest shift is a few percent of the sample's size, so strokes and loops keep their shape.
+    """
+    if not len(segs):
+        return segs.astype(np.float32)
+    out = segs.astype(np.float64).reshape(-1, 2)
+    centre = (out.min(0) + out.max(0)) / 2
+    p = out - centre
+    a = math.radians(float(r.normal(0, WARP["rotation_deg"])))
+    sx = 1 + float(r.normal(0, WARP["stretch"]))
+    sh = float(r.normal(0, WARP["shear"]))
+    m = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]) @ np.array([[sx, sh], [0, 1]])
+    p = p @ m.T
+    u = p / max(size, 1.0)
+    for _ in range(WARP["waves"]):
+        f = r.uniform(0.5, 1.5, 2) * 2 * math.pi
+        phase = r.uniform(0, 2 * math.pi, 2)
+        amp = r.normal(0, WARP["wave"] / math.sqrt(WARP["waves"]), 2) * size
+        p[:, 0] += amp[0] * np.sin(u[:, 0] * f[0] + u[:, 1] * f[1] + phase[0])
+        p[:, 1] += amp[1] * np.sin(u[:, 1] * f[0] - u[:, 0] * f[1] + phase[1])
+    return (p + centre).reshape(segs.shape).astype(np.float32)
+
+
 def _place(segs, scale_x, scale_y, dx, dy, shear):
     """Map segments: scale, shear about the baseline (y up), shift; returns y-down pixels."""
     out = segs.copy()
@@ -120,7 +154,7 @@ def _place(segs, scale_x, scale_y, dx, dy, shear):
 def compose_print(text: str, hand, style: Style, r) -> Line:
     """Hand-printed text from single NIST characters and drawn marks."""
     cap = style.cap_px
-    x, parts, drawn = 0.0, [], []
+    x, parts, drawn, loop_min = 0.0, [], [], math.inf
     for ch in text:
         if ch == " ":
             x += style.word_gap * cap * (1 + r.normal(0, style.jitter_gap))
@@ -138,43 +172,55 @@ def compose_print(text: str, hand, style: Style, r) -> Line:
             top, bottom = _metrics(ch, style.x_ratio)
             scale = (top - bottom) * size / max(s.height, 1.0)
             # y up from the glyph's lowest ink, which sits at `bottom`
-            local = s.segments.copy()
+            local = warp(s.segments, max(s.width, s.height), r)
             local[..., 1] = s.height - local[..., 1]
             parts.append(_place(local, scale * style.width, scale, x, -lift - bottom * size, shear))
             x += s.width * scale * style.width
+            if s.loops:
+                loop_min = min(loop_min, s.loops[0] * scale * min(1.0, style.width))
         x += style.gap * cap * (1 + r.normal(0, style.jitter_gap))
         drawn.append(ch)
-    return _finish(parts, "".join(drawn), x - style.gap * cap)
+    return _finish(parts, "".join(drawn), x - style.gap * cap, cap, loop_min)
 
 
-def compose_words(text: str, hand, style: Style, r) -> Line:
-    """Cursive words from CVL samples, each scaled so its body matches the writer's x-height."""
+def compose_words(text: str, hand, style: Style, r, pen_px: float = 0.0) -> Line:
+    """Cursive words from CVL samples, each scaled so its body matches the writer's x-height.
+
+    A word whose smallest loop would close under a pen pen_px wide is drawn
+    larger, up to WORD_GROWTH times, so the loop stays open.
+    """
     target = style.x_ratio * style.cap_px
-    x, parts = 0.0, []
+    x, parts, loop_min, smallest = 0.0, [], math.inf, math.inf
     for i, word in enumerate(text.split(" ")):
         if i:
             x += style.word_gap * style.cap_px * (1 + r.normal(0, style.jitter_gap))
         s = hand.word(word, r)
         core_top, core_bottom = s.core
         scale = target / max(core_bottom - core_top, 1.0) * (1 + r.normal(0, style.jitter_size))
+        if s.loops and pen_px:
+            scale = max(scale, min(LOOP_OPEN * pen_px / s.loops[0], WORD_GROWTH * scale))
         scale = min(scale, 2.4 * style.cap_px / s.height)
-        local = s.segments.copy()
+        local = warp(s.segments, s.height, r)
         local[..., 1] = core_bottom - local[..., 1]
         parts.append(_place(local, scale, scale, x, r.normal(0, style.jitter_baseline) * style.cap_px, 0.0))
         x += s.width * scale
-    return _finish(parts, text, x)
+        if s.loops:
+            loop_min = min(loop_min, s.loops[0] * scale)
+        smallest = min(smallest, scale * (core_bottom - core_top) / style.x_ratio)
+    return _finish(parts, text, x, smallest, loop_min)
 
 
 def compose_digit_string(digits: str, hand, style: Style, r) -> Line:
     """A CVL digit string, scaled to the writer's digit height."""
     s = hand.digit_string(digits, r)
     scale = style.cap_px / max(s.height, 1.0)
-    local = s.segments.copy()
+    local = warp(s.segments, s.height, r)
     local[..., 1] = s.height - local[..., 1]
-    return _finish([_place(local, scale, scale, 0.0, 0.0, 0.0)], digits, s.width * scale)
+    loop_min = s.loops[0] * scale if s.loops else math.inf
+    return _finish([_place(local, scale, scale, 0.0, 0.0, 0.0)], digits, s.width * scale, style.cap_px, loop_min)
 
 
-def _finish(parts, text, width) -> Line:
+def _finish(parts, text, width, cap=0.0, loop_min=math.inf) -> Line:
     segs = np.concatenate(parts).astype(np.float32) if parts else np.zeros((0, 2, 2), np.float32)
     if len(segs):
         ys = segs[..., 1]
@@ -186,7 +232,7 @@ def _finish(parts, text, width) -> Line:
             width -= float(xs.min())
     else:
         ascent = descent = 0.0
-    return Line(segs, text, float(width), ascent, descent)
+    return Line(segs, text, float(width), ascent, descent, float(cap), float(loop_min))
 
 
 def fit(line: Line, max_width: float, max_ascent: float, max_descent: float,

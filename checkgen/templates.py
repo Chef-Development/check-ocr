@@ -2,9 +2,11 @@
 
 A family fixes where each field sits within its usual zone, the fonts, label
 wording, line and border style, colours and background pattern. Families are
-derived from the sealed seed, the half and the family number, so evaluation
-families (built later, from the evaluation half) never appear in the repo.
-Training has 40 families: every fourth is a business check.
+derived from the sealed seed, the set that owns them and the family number,
+so no family's parameters appear in the repo. Training has 40 families from
+the training half of the fonts and backgrounds; development (5), test (10)
+and calibration (5) each have their own, from the evaluation half. Every
+fourth family is a business check. Holdout families are not built yet.
 """
 
 import functools
@@ -13,7 +15,7 @@ from dataclasses import dataclass, field
 from checkgen import backgrounds, fonts
 from checkgen.seeding import choice, rng
 
-FAMILY_COUNTS = {"training": 40}
+FAMILY_COUNTS = {"training": 40, "development": 5, "test": 10, "calibration": 5}
 SIZES_IN = {"personal": (6.0, 2.75), "business": (8.5, 3.5)}
 
 PRINT_COLORS = [(20, 20, 26), (26, 40, 92), (22, 62, 44), (92, 26, 32), (52, 52, 62), (40, 28, 70)]
@@ -31,7 +33,8 @@ SIGN_LABELS = ["", "", "SIGNATURE", "AUTHORIZED SIGNATURE"]
 
 @dataclass(frozen=True)
 class Family:
-    half: str
+    owner: str                   # the set whose family this is
+    half: str                    # training | evaluation: the fonts and backgrounds it draws from
     index: int
     size: str
     label_font: str
@@ -68,6 +71,10 @@ class Family:
     def size_in(self):
         return SIZES_IN[self.size]
 
+    @property
+    def name(self) -> str:
+        return f"{self.owner}-{self.index:02d}"
+
 
 def _font(r, half, categories):
     options = [f.name for f in fonts.pool(half) if f.category in categories]
@@ -75,16 +82,18 @@ def _font(r, half, categories):
 
 
 @functools.lru_cache(maxsize=None)
-def family(seed: str, half: str, index: int) -> Family:
-    if index >= FAMILY_COUNTS.get(half, 0):
-        raise ValueError(f"no family {index} in the {half} half")
-    r = rng(seed, "family", half, index)
+def family(seed: str, owner: str, index: int) -> Family:
+    if index >= FAMILY_COUNTS.get(owner, 0):
+        raise ValueError(f"no family {index} for the {owner} set")
+    half = "training" if owner == "training" else "evaluation"
+    r = rng(seed, "family", owner, index)
     business = index % 4 == 3
     u = lambda lo, hi: float(r.uniform(lo, hi))  # noqa: E731
     offsets = {k: (u(-0.12, 0.12), u(-0.05, 0.05)) for k in
                ("payer", "number", "date", "payee", "box", "words", "bank", "memo", "signature")}
     print_color = choice(r, PRINT_COLORS)
     return Family(
+        owner=owner,
         half=half,
         index=index,
         size="business" if business else "personal",
