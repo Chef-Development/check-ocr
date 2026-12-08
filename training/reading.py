@@ -13,8 +13,8 @@ from training import crops, scoring
 
 # Crop task -> the fields it replaces.
 REPLACES = {task: fields for task, (_, fields) in crops.CROP_TASKS.items()}
-# Generation limits: the full answer is about 150 tokens, the longest about 190.
-MAX_NEW_TOKENS = {"full": 220, "locate": 96, "micr_crop": 64, "amount_numeric_crop": 48, "amount_written_crop": 96}
+# Generation limits (node/reading.json): the full answer is about 150 tokens, the longest about 190.
+MAX_NEW_TOKENS = dict(crops.READING["max_tokens"])
 
 # A reading repeats itself when its last tokens are one block of 1 to MAX_PERIOD tokens written
 # MIN_REPEATS or more times in a row, over at least MIN_SPAN tokens ("120120120120...").

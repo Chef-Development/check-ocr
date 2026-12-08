@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { routingValid, numericCents, writtenCents, isoDate, review } from '../rules.js';
+import { routingValid, numericCents, writtenCents, isoDate, accept, bankReadings, bankSource, REASONS } from '../rules.js';
 
 const TODAY = new Date('2026-12-06T12:00:00Z');
 const each = (cases, fn) => { for (const [input, expected] of Object.entries(cases)) assert.equal(fn(input), expected, input); };
@@ -66,34 +66,60 @@ test('dates', () => {
   }, (text) => isoDate(text, TODAY));
 });
 
+
+// The decision: training/reading.py's accept (tests/test_reading_07.py holds the Python side).
 const good = {
-  routing_number: '011000015', account_number: '000123456789', check_number: '1042',
-  amount_numeric: '$125.00', amount_written: 'One hundred twenty-five and 00/100',
-  date: '12/06/2026', payee: 'Acme Hardware', signature_present: true,
+  routing_number: '011000015', account_number: '12345678', check_number: '1001',
+  amount_numeric: '12.50', amount_written: 'twelve and 50/100', date: '12/01/2026',
+  payee: 'Ann Lee', signature_present: true,
 };
-const flagged = (changes) => review({ ...good, ...changes }, TODAY).issues.map((i) => i.field);
+const bankOf = (whole, crop = whole) => bankReadings(whole, crop);
+const why = (changes = {}, crop, noMicr = false) => {
+  const fields = { ...good, ...changes };
+  return accept(fields, bankOf(fields, crop === undefined ? fields : crop), noMicr, TODAY);
+};
 
 test('a consistent check passes', () => {
-  assert.deepEqual(review(good, TODAY), { decision: 'pass', issues: [], amount_cents: 12500, date: '2026-12-06' });
+  assert.deepEqual(why(), []);
 });
 
-test('mismatched amounts go to review and the words govern', () => {
-  const result = review({ ...good, amount_numeric: '$152.00' }, TODAY);
-  assert.deepEqual(result.issues, [{ field: 'amount', reason: 'figures and words disagree' }]);
-  assert.equal(result.amount_cents, 12500);
+test('each rule of the decision', () => {
+  assert.deepEqual(why({}, undefined, true), ['no MICR line']);
+  assert.deepEqual(why({ routing_number: '011000016' }), ['routing check']);
+  assert.deepEqual(why({ routing_number: null }), ['routing check', 'routing_number readings differ']);
+  assert.deepEqual(why({}, { ...good, routing_number: '021000021' }), ['routing_number readings differ']);
+  assert.deepEqual(why({}, { ...good, account_number: '12345679' }), ['account_number readings differ']);
+  assert.deepEqual(why({}, { ...good, check_number: '1002' }), [], 'the check number is not compared');
+  assert.deepEqual(why({ amount_numeric: '12.5O' }), ['amount does not parse']);
+  assert.deepEqual(why({ amount_written: null }), ['amount does not parse']);
+  assert.deepEqual(why({ amount_numeric: '21.50' }), ['amounts disagree']);
+  assert.deepEqual(why({ date: '2/30/2026' }), ['date']);
+  assert.deepEqual(why({ date: '12/01/2031' }), ['date']);
+  assert.deepEqual(why({ payee: '  ' }), ['payee']);
+  assert.deepEqual(why({ signature_present: false }), ['signature']);
+  assert.deepEqual(why({ signature_present: 'yes', payee: 42 }), ['payee', 'signature']);
+  assert.deepEqual(accept(null, bankOf(null, null), false, TODAY), ['routing check', 'routing_number readings differ',
+    'account_number readings differ', 'amount does not parse', 'date', 'payee', 'signature']);
+  for (const reason of ['no MICR line', 'routing check', 'routing_number readings differ', 'account_number readings differ',
+    'amount does not parse', 'amounts disagree', 'date', 'payee', 'signature']) assert.ok(REASONS[reason], reason);
 });
 
-test('misread bank numbers are never cleaned into a pass', () => {
-  assert.deepEqual(flagged({ account_number: '123456789⑈1042' }), ['account_number']);
-  assert.deepEqual(flagged({ account_number: 'l23456789O' }), ['account_number']);
-  assert.deepEqual(flagged({ routing_number: '0110 00015' }), ['routing_number']);
-  assert.deepEqual(flagged({ account_number: '0001 2345-6789' }), []);
+test('the two readings agree only on the same non-empty string', () => {
+  const b = bankReadings({ routing_number: '011000015', account_number: '', check_number: null },
+    { routing_number: '011000015', account_number: '', check_number: null });
+  assert.deepEqual(b.routing_number, { whole: '011000015', crop: '011000015', agree: true });
+  assert.equal(b.account_number.agree, false);
+  assert.equal(b.check_number.agree, false);
+  assert.deepEqual(bankReadings(null, null).routing_number, { whole: null, crop: null, agree: false });
 });
 
-test('each remaining rule flags its own field', () => {
-  assert.deepEqual(flagged({ routing_number: null, account_number: null }), ['routing_number', 'account_number']);
-  assert.deepEqual(flagged({ amount_numeric: '$0.00', amount_written: 'Zero and 00/100' }), ['amount']);
-  assert.deepEqual(flagged({ amount_written: null }), ['amount']);
-  assert.deepEqual(flagged({ date: null, payee: '  ', signature_present: false }), ['date', 'payee', 'signature_present']);
-  assert.deepEqual(flagged({ payee: 42, signature_present: 'yes' }), ['payee', 'signature_present']);
+test('decision 5: which reading of the bank numbers is served', () => {
+  const src = (w, c) => bankSource(bankReadings({ routing_number: w }, { routing_number: c }));
+  assert.equal(src('011000015', '011000015'), null, 'readings agree');
+  assert.equal(src('011000015', '011000016'), 'whole', 'only the whole photo passes');
+  assert.equal(src('011000016', '011000015'), 'crop', 'only the crop passes');
+  assert.equal(src('011000015', null), 'whole', 'no crop reading, the whole photo passes');
+  assert.equal(src('011000015', '021000021'), null, 'both pass');
+  assert.equal(src('011000016', '011000017'), null, 'neither passes');
+  assert.equal(src(123, '011000016'), null, 'a number is not a routing number');
 });

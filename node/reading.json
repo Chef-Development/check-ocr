@@ -1,0 +1,10 @@
+{
+  "crop_margin_x": [0.1, 1.0],
+  "crop_margin_y": [0.1, 0.6],
+  "shrink_steps": [1.0, 0.75, 0.5, 0.25, 0.0],
+  "crop_tokens": 256,
+  "token_side_px": 32,
+  "max_upscale": 4.0,
+  "min_side_px": 4,
+  "max_tokens": {"full": 220, "locate": 96, "micr_crop": 64, "amount_numeric_crop": 48, "amount_written_crop": 96}
+}

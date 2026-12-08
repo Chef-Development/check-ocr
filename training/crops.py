@@ -12,7 +12,9 @@
 """
 
 import hashlib
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -30,18 +32,23 @@ CROP_TASKS = {
 # The amount a crop must not show.
 OTHER_AMOUNT = {"amount_numeric": "amount_written", "amount_written": "amount_numeric"}
 
+# The numbers the Node.js layer needs too live in node/reading.json (brief 10), read by both.
+READING_PATH = Path(__file__).resolve().parent.parent / "node" / "reading.json"
+READING = json.loads(READING_PATH.read_text())
+
 # Margins in box heights. Training draws each side from its range; reading uses the middle.
-MARGIN_X = (0.1, 1.0)
-MARGIN_Y = (0.1, 0.6)
+MARGIN_X = tuple(READING["crop_margin_x"])
+MARGIN_Y = tuple(READING["crop_margin_y"])
 READING_MARGIN = (sum(MARGIN_X) / 2, sum(MARGIN_Y) / 2)
-SHRINK_STEPS = (1.0, 0.75, 0.5, 0.25, 0.0)
+SHRINK_STEPS = tuple(READING["shrink_steps"])
 
 # A crop is scaled to about this many visual tokens (32 x 32 pixels each), and never enlarged
 # more than MAX_UPSCALE times.
-CROP_TOKENS = 256
+CROP_TOKENS = READING["crop_tokens"]
+assert READING["token_side_px"] == images.TOKEN_SIDE, READING_PATH
 CROP_PIXELS = CROP_TOKENS * images.TOKEN_SIDE * images.TOKEN_SIDE
-MAX_UPSCALE = 4.0
-MIN_SIDE_PX = 4   # a crop narrower or lower than this is no crop
+MAX_UPSCALE = READING["max_upscale"]
+MIN_SIDE_PX = READING["min_side_px"]   # a crop narrower or lower than this is no crop
 
 
 # ------------------------------------------------------------------ boxes

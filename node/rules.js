@@ -126,34 +126,64 @@ export function isoDate(value, today = new Date()) {
   return real ? date.toISOString().slice(0, 10) : null;
 }
 
-export function review(fields, today = new Date()) {
-  const routing = text(fields.routing_number);
-  const account = text(fields.account_number);
-  const accountDigits = account && /^[\d -]+$/.test(account) ? account.replace(/\D/g, '') : '';
-  const figures = numericCents(fields.amount_numeric);
-  const words = writtenCents(fields.amount_written);
-  const amount = words ?? figures;
-  const date = isoDate(fields.date, today);
+// ------------------------------------------------------------------ the two readings and the decision
 
-  const problems = {
-    routing_number: !routing ? 'not found' : routingValid(routing) ? null : 'not a valid routing number',
-    account_number:
-      !account ? 'not found'
-      : accountDigits.length >= 4 && accountDigits.length <= 17 ? null
-      : 'not a clean run of digits',
-    amount:
-      figures == null && words == null ? 'not found'
-      : figures == null || words == null ? 'only one of the two amounts could be read'
-      : figures !== words ? 'figures and words disagree'
-      : amount === 0 ? 'amount is zero'
-      : null,
-    date: date ? null : 'missing or not a valid date',
-    payee: text(fields.payee) ? null : 'not found',
-    signature_present: fields.signature_present === true ? null : 'no signature found',
-  };
-  const issues = Object.entries(problems)
-    .filter(([, reason]) => reason)
-    .map(([field, reason]) => ({ field, reason }));
+export const BANK_FIELDS = ['routing_number', 'account_number', 'check_number'];
+const value = (reading, name) => (reading && reading[name] !== undefined ? reading[name] : null);
 
-  return { decision: issues.length ? 'review' : 'pass', issues, amount_cents: amount, date };
+// The bank numbers read twice, from the whole photo and from the MICR crop (training/reading.py's
+// bank_readings): agree only when both give the same non-empty string. whole and crop are the
+// parsed replies, or null when a reply is missing or not a JSON object.
+export function bankReadings(whole, crop) {
+  return Object.fromEntries(BANK_FIELDS.map((name) => {
+    const w = value(whole, name);
+    const c = value(crop, name);
+    return [name, { whole: w, crop: c, agree: typeof w === 'string' && w !== '' && w === c }];
+  }));
 }
+
+// Decision 5 (brief 10): when the two routing readings differ and exactly one passes its check
+// digit, that reading's routing, account and check numbers are served. 'whole' or 'crop', else null
+// (the reading's own fields are served: the crop's, where it read them).
+export function bankSource(bank) {
+  if (bank.routing_number.agree) return null;
+  const whole = typeof bank.routing_number.whole === 'string' && routingValid(bank.routing_number.whole);
+  const crop = typeof bank.routing_number.crop === 'string' && routingValid(bank.routing_number.crop);
+  if (whole === crop) return null;
+  return whole ? 'whole' : 'crop';
+}
+
+const present = (v) => typeof v === 'string' && v.trim() !== '';
+
+// training/reading.py's accept, unchanged, with "no MICR line" for Python's "plain paper": the
+// reasons a check does not pass, in Python's order and words. An empty list is a pass.
+export function accept(fields, bank, noMicrLine, today = new Date()) {
+  const get = (k) => (fields == null ? null : value(fields, k));
+  const why = [];
+  if (noMicrLine) why.push('no MICR line');
+  if (!(typeof get('routing_number') === 'string' && routingValid(get('routing_number')))) why.push('routing check');
+  for (const name of ['routing_number', 'account_number']) {
+    if (!bank[name].agree) why.push(`${name} readings differ`);
+  }
+  const fig = numericCents(get('amount_numeric'));
+  const words = writtenCents(get('amount_written'));
+  if (fig == null || words == null) why.push('amount does not parse');
+  else if (fig !== words) why.push('amounts disagree');
+  if (isoDate(get('date'), today) == null) why.push('date');
+  if (!present(get('payee'))) why.push('payee');
+  if (get('signature_present') !== true) why.push('signature');
+  return why;
+}
+
+// Each reason in plain words, for the page.
+export const REASONS = {
+  'no MICR line': 'No line of bank numbers was found along the bottom edge. A check without one never passes on its own.',
+  'routing check': 'The routing number is missing or fails its check digit.',
+  'routing_number readings differ': 'The two readings of the routing number (whole photo and close-up) differ.',
+  'account_number readings differ': 'The two readings of the account number (whole photo and close-up) differ.',
+  'amount does not parse': 'One of the two amounts could not be read as an amount.',
+  'amounts disagree': 'The amount in figures and the amount in words disagree.',
+  date: 'The date is missing or is not a real date.',
+  payee: 'No payee was read.',
+  signature: 'No signature was found.',
+};

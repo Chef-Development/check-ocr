@@ -8,13 +8,14 @@ Self-hosted check reader. A photo of a check goes in, structured fields come out
 | --- | --- |
 | `briefs/` | One task brief per build session |
 | `reports/` | The report each session writes when it finishes |
-| `node/` | Inference layer: rule checks, the model call, and the demo page |
+| `node/` | The reader: the three-step reading (`pipeline.js`), geometry (`geometry.js`), images (`images.js`, sharp), the decision (`rules.js`), the server and page (`server.js`, `public/`), and the evaluation tool (`evaluate.js`) |
+| `serving/` | The model server: the fine-tuned model behind the OpenAI chat-completions API (`server.py`) |
 | `checkgen/` | Check generator: handwriting index (`index.py`), sealed writer splits (`splits.py`), and the synthetic check renderer (`render.py`, see below) |
 | `sets.sha256` | Check count and labels hash of each rendered set (the sets themselves stay private) |
 | `training/` | LoRA fine-tuning, generation and scoring (`train.py`, `generate.py`, `evaluate.py`; see below) |
 | `audit/` | Brief 07's audit: digit legibility per drawing step (`legibility.py`), error sheets (`sheets.py`, `trace.py`), NIST label noise (`noise.py`); brief 08's: warp size and ceiling (`drawing.py`), gate sheets (`gate.py`), label comparison (`labels.py`) |
 | `tests/` | Python tests, run with `python -m unittest` |
-| `scripts/` | GPU smoke and speed test (`smoke_finetune.py`) |
+| `scripts/` | GPU smoke and speed test (`smoke_finetune.py`), the demo (`demo.sh`) |
 | `datasets.md` | Source, license, and checksum of every dataset used |
 | `manifests.sha256` | Hash and size of each writer-split manifest (the manifests themselves stay private) |
 
@@ -49,7 +50,7 @@ python -m training.evaluate08                                              # rep
 - Reading a check takes three steps: the whole photo, then locate, then the three crops, whose readings replace the whole photo's MICR fields and amounts (`training/reading.py`). Where a box or a crop reading is missing, the whole-photo reading stays.
 - Crops are cut from the original photo and scaled to about 256 visual tokens, the same rule in training and reading; in training their margins are random, and an amount crop never shows the other amount (`training/crops.py`).
 - **Mode D** (brief 07), the fixed three-step reading: when the model's MICR box lies above its amount boxes (on plain paper, when the figures box lies left of the written amount), the photo is turned by 180 degrees and read again from the start; each amount crop is kept clear of the model's box for the other amount with training's shrink rule; and the routing, account and check numbers are kept from both the whole photo and the MICR crop, the crop's served, with whether they agree (`training/reading.py`). `reading.accept` is the first accept decision: routing check digit, the two readings of routing and account agree, the amounts parse and agree, a date, a payee and a signature; plain paper never passes.
-- Prompts are read from `node/prompts.json` and the output key order from `node/pipeline.js`, so the model is trained on what the Node layer sends. The Node layer still sends only the full prompt.
+- Prompts are read from `node/prompts.json` and the output key order from `node/pipeline.js`, so the model is trained on what the Node layer sends. The crop margins, shrink steps, crop size, upscale limit and token limits live in `node/reading.json`, read by both (brief 10).
 - Each whole photo is capped at 1,280 visual tokens (`training/images.py`), the same in training and generation.
 - `training/rules.py` is a Python port of `numericCents`, `writtenCents` and `isoDate`; `tests/test_training_rules.py` holds it to the Node fixtures.
 - Only the training, development and probe sets can be opened (`training/sets.py`).
@@ -80,14 +81,63 @@ python -m audit.sheets --errors runs/08/eval/errors-D.jsonl --generate runs/08/g
 
 Nothing under `data/`, `models/`, or `runs/` is committed. Licensed handwriting datasets, evaluation sets and their labels, scraped images, and model weights stay on the training machine.
 
+## Run the reader
+
+Two processes: the model server (Python) and the Node.js layer, which turns, crops, applies the rules and serves the page.
+
+```
+scripts/demo.sh                      # starts both, waits until both answer, prints the page's address; Ctrl-C stops both
+```
+
+or by hand, in two terminals:
+
+```
+HSA_ENABLE_DXG_DETECTION=1 python -m serving.server                 # model server on 127.0.0.1:8080
+cd node && MODEL_URL=http://127.0.0.1:8080/v1 npm start              # page and API on 127.0.0.1:3000
+```
+
+Environment:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CHECK_ADAPTER` | `models/08/qwen3-vl-2b/adapter` | The adapter the model server loads |
+| `CHECK_BASE_MODEL` | `qwen3-vl-2b` | Its base model (`training/model.py`) |
+| `CHECK_MODEL_PORT` | `8080` | The model server's port, on 127.0.0.1 |
+| `MODEL_URL` | `http://127.0.0.1:8080/v1` | Where the Node.js layer finds an OpenAI-compatible server |
+| `MODEL` | the server's first model | The model id it asks for |
+| `PORT` | `3000` | The Node.js server's port, on 127.0.0.1 |
+
+The model server speaks `GET /v1/models` and `POST /v1/chat/completions` (images as data URLs), one request at a time, greedy, with the repeat stop of `training/reading.py`. It ignores `response_format`; the Node.js layer checks every answer.
+
+`POST /api/read` takes the photo as the body (`content-type: image/jpeg`, `image/png` or `image/webp`) or as JSON `{"image": "data:image/...;base64,..."}`:
+
+```
+curl -s --data-binary @check.jpg -H 'content-type: image/jpeg' http://127.0.0.1:3000/api/read
+```
+
+The JSON holds:
+
+| Key | Contents |
+| --- | --- |
+| `decision`, `reasons` | `pass` or `review`, and each reason as a code (`training/reading.py`'s `accept`; "no MICR line" for its "plain paper") with a sentence for people |
+| `fields` | The twelve fields as served: strings or null, `signature_present` true or false |
+| `amounts` | The two amounts in cents, as the rules parse them (null when one does not parse) |
+| `bank` | Both readings of the routing, account and check numbers (`whole`, `crop`, `agree`), `served_from`, and the rule that chose the whole photo's reading when only its routing number passes the check digit (`before_rule`: what would have been served without it) |
+| `kept` | Fields where the whole photo's reading stayed, and why (no box, crop reply invalid or null) |
+| `turned`, `turn_rule` | Whether the photo was upside down and turned, and which rule decided |
+| `boxes`, `boxes_on_photo` | The model's boxes in thousandths, on the photo and on the turned photo; and in pixels of the photo as sent |
+| `crops` | For each crop: rectangle, shrink factor, size sent, the model's reply, and the crop itself as a PNG data URL |
+| `replies`, `problems` | Every reply as text; replies that were not JSON, cut off or stopped for repeating |
+| `timings_ms`, `seconds` | Milliseconds per step, and the whole request in seconds |
+
 ## Node.js layer
 
 ```
 cd node
-npm test
-MODEL_URL=http://127.0.0.1:8080/v1 npm start
+npm test                                            # with a fake model server; no GPU
+node evaluate.js --set development --save-images    # needs the model server: reads the 180 development checks, runs/10/node/
+python -m training.parity10 --replay http://127.0.0.1:8080/v1      # against report 08's Python reading, runs/10/parity/
+python -m training.geometry_fixture                 # rewrites node/test/fixtures/geometry.json after a geometry change
 ```
 
-It needs Node 18 or later and has no dependencies. `MODEL_URL` points at any OpenAI-compatible model server.
-
-Not built yet: server-side image preprocessing (the demo page resizes in the browser for now), the MICR reader, field confidence, and the evaluation tool. No accuracy number is reported until those exist.
+Node.js 20.9 or later (v26.14.0 here, under `~/.local`); the one dependency is `sharp`, for decoding, turning, cutting and scaling.
