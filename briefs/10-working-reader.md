@@ -16,7 +16,13 @@ Everything measured so far ran in Python. Build the thing the project is for: a 
 6. **The decision is `training/reading.py`'s `accept`,** unchanged: the routing check, the two readings of routing and account agree, the amounts parse and agree, the date parses, the payee is present, the signature is present, and a check with no MICR line never passes.
 7. **One source for the numbers both sides need.** The margins, shrink steps, crop size, upscale limit and token limits move from `training/crops.py` and `training/reading.py` into `node/reading.json`, read by both, as `node/prompts.json` already is.
 8. **Node.js in WSL:** the current LTS from nodejs.org as a tarball, checked against its published SHA-256, unpacked under `~/.local` with `node`, `npm` and `npx` linked into `~/.local/bin`. No sudo, no version manager, no global packages. The one npm dependency is `sharp`, for decoding, turning, cutting and scaling images. Commit `package-lock.json`.
-9. **Not in this brief:** the input checks for blurred photos, batching in the server, confidence, and the date window. They come with the calibration set.
+9. **Three outcomes, not two** (the owner's rule, 7 December): `pass`, `review` and `reject`. A check is rejected, with no human review, when its routing or account number as served cannot be a real one:
+   - **routing:** missing, not exactly nine digits, all zeros, first two digits outside 00 to 12, 21 to 32, 61 to 72 and 80, or a failed check digit. `routingValid` already tests all of this;
+   - **account:** missing, anything but digits (spaces and dashes between digits are dropped first), or fewer than 5 or more than 17 digits. The lower limit was 4; US account numbers run from 5 to 17 digits and have no single fixed length;
+   - **account, per bank:** the caller may pass `accountLengths`, a map from a routing number to the account lengths that bank uses. It is empty by default. When a bank is listed, any other length is rejected.
+
+   Everything else that fails is `review` as before, including two readings that differ. `pass` is unchanged. Each rejection gives its reasons in plain words. Write the rule once in `node/rules.js` and once in the Python port, with the same test cases on both sides, and report how many development checks fall in each outcome. The page shows a rejection differently from a review.
+10. **Not in this brief:** the input checks for blurred photos, batching in the server, confidence, and the date window. They come with the calibration set.
 
 ## Rules
 
