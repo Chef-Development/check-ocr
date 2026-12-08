@@ -187,3 +187,57 @@ export const REASONS = {
   payee: 'No payee was read.',
   signature: 'No signature was found.',
 };
+
+// ------------------------------------------------------------------ decision 9: reject
+
+// Brief 10, decision 9 (the owner's rule): a check is rejected outright, with no person, when its
+// routing or account number as served cannot be a real one. training/rules.py holds the same rule,
+// and both are tested on test/fixtures/reject.json.
+const assignedPrefix = (p) => p <= 12 || (p >= 21 && p <= 32) || (p >= 61 && p <= 72) || p === 80;
+
+// Why a routing number cannot be real, or null when it can be.
+export function routingProblem(routing) {
+  if (typeof routing !== 'string' || routing.trim() === '') return 'routing number missing';
+  if (!/^\d{9}$/.test(routing)) return 'routing number not nine digits';
+  if (routing === '000000000') return 'routing number all zeros';
+  if (!assignedPrefix(Number(routing.slice(0, 2)))) return 'routing number prefix not assigned';
+  if (!routingValid(routing)) return 'routing number check digit';
+  return null;
+}
+
+// Why an account number cannot be real, or null. Spaces and dashes between digits are dropped
+// first; US account numbers run from 5 to 17 digits. accountLengths maps a routing number to the
+// account lengths that bank uses; a listed bank rejects any other length.
+export function accountProblem(account, routing, accountLengths = {}) {
+  if (typeof account !== 'string' || account.trim() === '') return 'account number missing';
+  const t = account.trim();
+  if (!/^\d+(?:[ -]+\d+)*$/.test(t)) return 'account number not digits';
+  const n = t.replace(/[ -]/g, '').length;
+  if (n < 5) return 'account number too short';
+  if (n > 17) return 'account number too long';
+  const lengths = typeof routing === 'string' && Object.hasOwn(accountLengths, routing) ? accountLengths[routing] : null;
+  if (lengths && !lengths.includes(n)) return 'account number length not used by this bank';
+  return null;
+}
+
+export function rejectReasons(fields, accountLengths = {}) {
+  const get = (k) => (fields == null ? null : value(fields, k));
+  return [routingProblem(get('routing_number')), accountProblem(get('account_number'), get('routing_number'), accountLengths)]
+    .filter(Boolean);
+}
+
+// pass, review or reject, from the reject reasons and accept's reasons.
+export const outcome = (reject, review) => (reject.length ? 'reject' : review.length ? 'review' : 'pass');
+
+Object.assign(REASONS, {
+  'routing number missing': 'No routing number was read.',
+  'routing number not nine digits': 'The routing number is not exactly nine digits.',
+  'routing number all zeros': 'The routing number is all zeros.',
+  'routing number prefix not assigned': 'The routing number starts with two digits no Federal Reserve district uses.',
+  'routing number check digit': 'The routing number fails its check digit, so it cannot be a real one.',
+  'account number missing': 'No account number was read.',
+  'account number not digits': 'The account number holds something other than digits.',
+  'account number too short': 'The account number has fewer than 5 digits.',
+  'account number too long': 'The account number has more than 17 digits.',
+  'account number length not used by this bank': 'This bank does not use account numbers of this length.',
+});

@@ -172,3 +172,54 @@ def routing_valid(routing):
     assigned = prefix <= 12 or 21 <= prefix <= 32 or 61 <= prefix <= 72 or prefix == 80
     d = [int(c) for c in routing]
     return assigned and (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + d[2] + d[5] + d[8]) % 10 == 0
+
+
+# Brief 10, decision 9 (the owner's rule): a check is rejected outright, with no person, when its
+# routing or account number as served cannot be a real one. Port of routingProblem, accountProblem
+# and rejectReasons in node/rules.js; both are tested on node/test/fixtures/reject.json.
+
+def routing_problem(routing):
+    """Why a routing number cannot be real, or None when it can be."""
+    if not isinstance(routing, str) or _trim(routing) == "":
+        return "routing number missing"
+    if not re.fullmatch(r"[0-9]{9}", routing):
+        return "routing number not nine digits"
+    if routing == "000000000":
+        return "routing number all zeros"
+    prefix = int(routing[:2])
+    if not (prefix <= 12 or 21 <= prefix <= 32 or 61 <= prefix <= 72 or prefix == 80):
+        return "routing number prefix not assigned"
+    if not routing_valid(routing):
+        return "routing number check digit"
+    return None
+
+
+def account_problem(account, routing, account_lengths=None):
+    """Why an account number cannot be real, or None: 5 to 17 digits once spaces and dashes between
+    digits are dropped, and a length the bank uses when account_lengths lists the routing number."""
+    if not isinstance(account, str) or _trim(account) == "":
+        return "account number missing"
+    t = _trim(account)
+    if not re.fullmatch(r"[0-9]+(?:[ -]+[0-9]+)*", t):
+        return "account number not digits"
+    n = len(re.sub(r"[ -]", "", t))
+    if n < 5:
+        return "account number too short"
+    if n > 17:
+        return "account number too long"
+    lengths = (account_lengths or {}).get(routing) if isinstance(routing, str) else None
+    if lengths and n not in lengths:
+        return "account number length not used by this bank"
+    return None
+
+
+def reject_reasons(fields, account_lengths=None):
+    get = (lambda k: None) if fields is None else fields.get
+    found = (routing_problem(get("routing_number")),
+             account_problem(get("account_number"), get("routing_number"), account_lengths))
+    return [w for w in found if w]
+
+
+def outcome(reject, review):
+    """pass, review or reject, from the reject reasons and accept's reasons."""
+    return "reject" if reject else "review" if review else "pass"

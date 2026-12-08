@@ -3,7 +3,8 @@
 import json
 import unittest
 
-from training import crops, geometry_fixture, reading
+from training import crops, geometry_fixture, reading, rules
+from training.sets import REPO
 
 
 class SharedNumbersTests(unittest.TestCase):
@@ -33,6 +34,23 @@ class FixtureTests(unittest.TestCase):
         self.assertTrue(any(v["scale"] == crops.MAX_UPSCALE for v in got))
         self.assertEqual({c["rule"] for c in cases}, {"micr", "amounts", None})
         self.assertTrue(any(x % 1 == 0.5 for v in got for x in v["rect"]))
+
+
+class RejectTests(unittest.TestCase):
+    """Decision 9, on the cases node/test/rules.test.js also runs."""
+
+    def test_the_shared_cases(self):
+        cases = json.loads((REPO / "node" / "test" / "fixtures" / "reject.json").read_text())
+        self.assertGreater(len(cases), 30)
+        for c in cases:
+            with self.subTest(c["name"]):
+                self.assertEqual(rules.reject_reasons(c["fields"], c["account_lengths"]), c["reject"])
+
+    def test_outcomes(self):
+        self.assertEqual(rules.outcome([], []), "pass")
+        self.assertEqual(rules.outcome([], ["date"]), "review")
+        self.assertEqual(rules.outcome(["routing number check digit"], ["routing check"]), "reject")
+        self.assertEqual(rules.reject_reasons(None), ["routing number missing", "account number missing"])
 
 
 if __name__ == "__main__":

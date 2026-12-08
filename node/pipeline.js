@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { accept, bankReadings, bankSource, BANK_FIELDS, REASONS, numericCents, writtenCents } from './rules.js';
+import {
+  accept, bankReadings, bankSource, BANK_FIELDS, REASONS, numericCents, writtenCents, rejectReasons, outcome,
+} from './rules.js';
 import {
   READING, LOCATE_KEYS, CROP_TASKS, parseBox, readingRects, upsideDown, cutPlan, turned,
 } from './geometry.js';
@@ -83,7 +85,8 @@ const STEP_NAMES = {
 const ms = (t0) => Math.round((performance.now() - t0) * 10) / 10;
 
 // The demo server and the evaluation tool both read checks through this one function.
-export function createReader({ modelUrl, model, timeoutMs = 120_000 }) {
+// accountLengths (decision 9): routing number -> the account lengths that bank uses; empty by default.
+export function createReader({ modelUrl, model, timeoutMs = 120_000, accountLengths = {} }) {
   const call = (path, init) => fetch(`${modelUrl}${path}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 
   async function ask(task, url) {
@@ -110,7 +113,7 @@ export function createReader({ modelUrl, model, timeoutMs = 120_000 }) {
   }
 
   // readCheck(image): image is the photo's bytes or a data URL. Report 07's mode D, step for step.
-  return async function readCheck(image, { crops: keepCrops = false } = {}) {
+  return async function readCheck(image, { crops: keepCrops = false, accountLengths: lengths = accountLengths } = {}) {
     const t0 = performance.now();
     const timings = {};
     const replies = {};
@@ -209,12 +212,17 @@ export function createReader({ modelUrl, model, timeoutMs = 120_000 }) {
       if (r.repeated) problems.push(`the ${STEP_NAMES[name]} reply was stopped for repeating itself`);
     }
 
-    // The decision: training/reading.py's accept.
+    // The decision: training/reading.py's accept, then decision 9. A whole-photo reply that is not
+    // JSON served nothing, which says nothing about the check: it goes to review, never to reject.
     const noMicrLine = boxes.micr_line == null;
     const why = accept(fields, bank, noMicrLine);
+    const reject = full == null ? [] : rejectReasons(fields, lengths);
+    const decision = outcome(reject, why);
+    const words = (codes) => codes.map((code) => ({ code, text: REASONS[code] }));
     return {
-      decision: why.length ? 'review' : 'pass',
-      reasons: why.map((code) => ({ code, text: REASONS[code] })),
+      decision,
+      reasons: words(decision === 'reject' ? reject : why),
+      review_reasons: words(why),
       fields,
       amounts: { figures_cents: numericCents(fields.amount_numeric), words_cents: writtenCents(fields.amount_written) },
       bank: {

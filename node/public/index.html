@@ -7,12 +7,12 @@
   :root {
     color-scheme: light dark;
     --fg: #1b1b1f; --muted: #6b6b76; --line: #dcdce2; --bg: #f6f6f8; --card: #fff;
-    --ok: #1a7f37; --ok-bg: #e6f4ea; --warn: #9a4b00; --warn-bg: #fff1dc; --box: #2f6fdf;
+    --ok: #1a7f37; --ok-bg: #e6f4ea; --warn: #9a4b00; --warn-bg: #fff1dc; --bad: #b3261e; --bad-bg: #fde7e6; --box: #2f6fdf;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --fg: #ececf1; --muted: #9a9aa6; --line: #33333b; --bg: #111114; --card: #1b1b20;
-      --ok: #56d37c; --ok-bg: #12301c; --warn: #ffb866; --warn-bg: #3a2608; --box: #7aa7ff;
+      --ok: #56d37c; --ok-bg: #12301c; --warn: #ffb866; --warn-bg: #3a2608; --bad: #ff8a80; --bad-bg: #3d1210; --box: #7aa7ff;
     }
   }
   * { box-sizing: border-box; }
@@ -31,6 +31,8 @@
   #verdict { margin-top: 20px; padding: 14px 16px; border-radius: 12px; }
   #verdict.pass { background: var(--ok-bg); color: var(--ok); }
   #verdict.review { background: var(--warn-bg); color: var(--warn); }
+  #verdict.reject { background: var(--bad-bg); color: var(--bad); border: 2px solid var(--bad); }
+  #verdict .also { margin-top: 8px; font-size: 0.9rem; opacity: 0.85; }
   #verdict strong { font-size: 1.15rem; }
   #verdict ul { margin: 6px 0 0; padding-left: 20px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
@@ -130,15 +132,22 @@
     verdict.className = r.decision;
     const list = el('ul');
     list.append(...r.reasons.map((x) => el('li', x.text)));
+    const title = { pass: 'Passes', review: 'Goes to a person for review', reject: 'Rejected: the bank numbers cannot be real' }[r.decision];
     verdict.replaceChildren(
-      el('strong', r.decision === 'pass' ? 'Passes' : 'Goes to a person for review'),
+      el('strong', title),
       r.decision === 'pass'
         ? el('div', 'Routing check digit, both readings of the bank numbers, both amounts, the date, the payee and the signature all agree.')
         : list,
     );
+    if (r.decision === 'reject') {
+      verdict.append(el('div', 'A rejected check is not sent to a person.', 'also'));
+      const others = r.review_reasons.filter((x) => !r.reasons.some((y) => y.text === x.text));
+      if (others.length) verdict.append(el('div', `Also found: ${others.map((x) => x.text).join(' ')}`, 'also'));
+    }
     $('problems').replaceChildren(...r.problems.map((p) => el('li', p)));
 
-    const flagged = new Set(r.reasons.flatMap((x) => ({
+    const flagged = new Set([...r.reasons, ...r.review_reasons].flatMap((x) => (x.code.startsWith('routing number') ? ['routing_number']
+      : x.code.startsWith('account number') ? ['account_number'] : null) ?? ({
       'routing check': ['routing_number'], 'routing_number readings differ': ['routing_number'],
       'account_number readings differ': ['account_number'], 'amount does not parse': ['amount_numeric', 'amount_written'],
       'amounts disagree': ['amount_numeric', 'amount_written'], date: ['date'], payee: ['payee'], signature: ['signature_present'],

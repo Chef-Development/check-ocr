@@ -1,0 +1,355 @@
+[
+ {
+  "name": "a good check",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": []
+ },
+ {
+  "name": "routing missing",
+  "fields": {
+   "routing_number": null,
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number missing"
+  ]
+ },
+ {
+  "name": "routing blank",
+  "fields": {
+   "routing_number": "   ",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number missing"
+  ]
+ },
+ {
+  "name": "routing a number, not text",
+  "fields": {
+   "routing_number": 11000015,
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number missing"
+  ]
+ },
+ {
+  "name": "routing eight digits",
+  "fields": {
+   "routing_number": "01100001",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number not nine digits"
+  ]
+ },
+ {
+  "name": "routing ten digits",
+  "fields": {
+   "routing_number": "0110000150",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number not nine digits"
+  ]
+ },
+ {
+  "name": "routing with a space",
+  "fields": {
+   "routing_number": "0110 00015",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number not nine digits"
+  ]
+ },
+ {
+  "name": "routing with a letter",
+  "fields": {
+   "routing_number": "O11000015",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number not nine digits"
+  ]
+ },
+ {
+  "name": "routing all zeros",
+  "fields": {
+   "routing_number": "000000000",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number all zeros"
+  ]
+ },
+ {
+  "name": "routing prefix 13",
+  "fields": {
+   "routing_number": "130000001",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number prefix not assigned"
+  ]
+ },
+ {
+  "name": "routing prefix 50",
+  "fields": {
+   "routing_number": "500000007",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number prefix not assigned"
+  ]
+ },
+ {
+  "name": "routing prefix 80 is assigned",
+  "fields": {
+   "routing_number": "800000006",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": []
+ },
+ {
+  "name": "routing check digit",
+  "fields": {
+   "routing_number": "011000016",
+   "account_number": "12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number check digit"
+  ]
+ },
+ {
+  "name": "routing check digit, development 0051-01's crop",
+  "fields": {
+   "routing_number": "061893204",
+   "account_number": "1837812281"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number check digit"
+  ]
+ },
+ {
+  "name": "account missing",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": null
+  },
+  "account_lengths": {},
+  "reject": [
+   "account number missing"
+  ]
+ },
+ {
+  "name": "account blank",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": ""
+  },
+  "account_lengths": {},
+  "reject": [
+   "account number missing"
+  ]
+ },
+ {
+  "name": "account four digits",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "1234"
+  },
+  "account_lengths": {},
+  "reject": [
+   "account number too short"
+  ]
+ },
+ {
+  "name": "account five digits",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "12345"
+  },
+  "account_lengths": {},
+  "reject": []
+ },
+ {
+  "name": "account seventeen digits",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "12345678901234567"
+  },
+  "account_lengths": {},
+  "reject": []
+ },
+ {
+  "name": "account eighteen digits",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "123456789012345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "account number too long"
+  ]
+ },
+ {
+  "name": "account with spaces and dashes between digits",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "0001 2345-6789"
+  },
+  "account_lengths": {},
+  "reject": []
+ },
+ {
+  "name": "account separators count for nothing",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "12-34"
+  },
+  "account_lengths": {},
+  "reject": [
+   "account number too short"
+  ]
+ },
+ {
+  "name": "account with a letter",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "l23456789O"
+  },
+  "account_lengths": {},
+  "reject": [
+   "account number not digits"
+  ]
+ },
+ {
+  "name": "account with a MICR symbol",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "123456789⑈1042"
+  },
+  "account_lengths": {},
+  "reject": [
+   "account number not digits"
+  ]
+ },
+ {
+  "name": "account with a leading dash",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "-12345678"
+  },
+  "account_lengths": {},
+  "reject": [
+   "account number not digits"
+  ]
+ },
+ {
+  "name": "account with a trailing dash",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "12345678-"
+  },
+  "account_lengths": {},
+  "reject": [
+   "account number not digits"
+  ]
+ },
+ {
+  "name": "account with surrounding spaces",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": " 12345678 "
+  },
+  "account_lengths": {},
+  "reject": []
+ },
+ {
+  "name": "both wrong",
+  "fields": {
+   "routing_number": "011000016",
+   "account_number": "123"
+  },
+  "account_lengths": {},
+  "reject": [
+   "routing number check digit",
+   "account number too short"
+  ]
+ },
+ {
+  "name": "bank lists lengths, length fits",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "1234567890"
+  },
+  "account_lengths": {
+   "011000015": [
+    10,
+    12
+   ]
+  },
+  "reject": []
+ },
+ {
+  "name": "bank lists lengths, length does not fit",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "12345678"
+  },
+  "account_lengths": {
+   "011000015": [
+    10,
+    12
+   ]
+  },
+  "reject": [
+   "account number length not used by this bank"
+  ]
+ },
+ {
+  "name": "another bank's lengths do not apply",
+  "fields": {
+   "routing_number": "021000021",
+   "account_number": "12345678"
+  },
+  "account_lengths": {
+   "011000015": [
+    10
+   ]
+  },
+  "reject": []
+ },
+ {
+  "name": "separators dropped before the bank's length",
+  "fields": {
+   "routing_number": "011000015",
+   "account_number": "12345-67890"
+  },
+  "account_lengths": {
+   "011000015": [
+    10
+   ]
+  },
+  "reject": []
+ }
+]

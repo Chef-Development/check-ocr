@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { routingValid, numericCents, writtenCents, isoDate, accept, bankReadings, bankSource, REASONS } from '../rules.js';
+import { readFileSync } from 'node:fs';
+import {
+  routingValid, numericCents, writtenCents, isoDate, accept, bankReadings, bankSource, REASONS, rejectReasons, outcome,
+} from '../rules.js';
 
 const TODAY = new Date('2026-12-06T12:00:00Z');
 const each = (cases, fn) => { for (const [input, expected] of Object.entries(cases)) assert.equal(fn(input), expected, input); };
@@ -122,4 +125,21 @@ test('decision 5: which reading of the bank numbers is served', () => {
   assert.equal(src('011000015', '021000021'), null, 'both pass');
   assert.equal(src('011000016', '011000017'), null, 'neither passes');
   assert.equal(src(123, '011000016'), null, 'a number is not a routing number');
+});
+
+// Decision 9, on the cases tests/test_working_reader.py also runs.
+test('reject: the shared cases', () => {
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/reject.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length > 30);
+  for (const c of cases) {
+    assert.deepEqual(rejectReasons(c.fields, c.account_lengths), c.reject, c.name);
+    for (const r of c.reject) assert.ok(REASONS[r], r);
+  }
+});
+
+test('reject, review, pass', () => {
+  assert.equal(outcome([], []), 'pass');
+  assert.equal(outcome([], ['date']), 'review');
+  assert.equal(outcome(['routing number check digit'], ['routing check']), 'reject');
+  assert.deepEqual(rejectReasons(null), ['routing number missing', 'account number missing']);
 });

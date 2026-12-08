@@ -67,7 +67,8 @@ function summarise(rows) {
     out.by_group[g] = Object.fromEntries(MEASURES.map(([k]) => [k, [chosen.filter((r) => r.scores[k]).length, chosen.length]]));
   }
   const standard = rows.filter((r) => r.group === 'standard');
-  const passes = standard.filter((r) => r.decision === 'pass');
+  // The accept decision (decision 6), compared with Python; decision 9's outcomes are counted below.
+  const passes = standard.filter((r) => !r.reasons.length);
   const reasons = {};
   for (const r of standard) for (const w of r.reasons) reasons[w] = (reasons[w] ?? 0) + 1;
   out.accept = {
@@ -77,9 +78,17 @@ function summarise(rows) {
     'pass, routing wrong': passes.filter((r) => !r.scores.routing_number).length,
     'pass, account wrong': passes.filter((r) => !r.scores.account_number).length,
     'pass, amount wrong': passes.filter((r) => !r.scores.amount).length,
-    'plain paper passes': rows.filter((r) => r.group === 'plain paper' && r.decision === 'pass').length,
+    'plain paper passes': rows.filter((r) => r.group === 'plain paper' && !r.reasons.length).length,
     not_passed_because: reasons,
   };
+  out.outcomes = {};
+  for (const g of ['standard', 'plain paper']) {
+    const counts = { pass: 0, review: 0, reject: 0 };
+    for (const r of rows.filter((x) => x.group === g)) counts[r.decision] += 1;
+    out.outcomes[g] = counts;
+  }
+  out.rejected_because = {};
+  for (const r of rows) for (const w of r.reject) out.rejected_because[w] = (out.rejected_because[w] ?? 0) + 1;
   for (const s of STEPS) {
     const vals = rows.map((r) => r.timings_ms[s] ?? 0);
     out.timings_ms[s] = vals.reduce((a, b) => a + b, 0) / rows.length;
@@ -108,7 +117,8 @@ async function main() {
     const result = await readCheck(bytes, { crops: args['save-images'] });
     const scores = scoreFull(lab, result.whole_reading_valid ? result.fields : null);
     const row = {
-      id: lab.id, group: group(lab), decision: result.decision, reasons: result.reasons.map((r) => r.code),
+      id: lab.id, group: group(lab), decision: result.decision, reasons: result.review_reasons.map((r) => r.code),
+      reject: result.decision === 'reject' ? result.reasons.map((r) => r.code) : [],
       fields: result.fields, bank: result.bank, kept: result.kept, turned: result.turned, turn_rule: result.turn_rule,
       boxes: result.boxes, crops: result.crops, replies: result.replies, problems: result.problems,
       whole_reading_valid: result.whole_reading_valid, scores, timings_ms: result.timings_ms,
@@ -137,6 +147,8 @@ async function main() {
   md.push(table('Node.js, mode D', ['Measure', 'Standard', 'Plain paper'],
     MEASURES.map(([k, name]) => [name, pct(summary.by_group.standard[k]), pct(summary.by_group['plain paper'][k])])));
   const a = summary.accept;
+  md.push(table('Outcomes (decision 9)', ['Outcome', 'Standard', 'Plain paper'],
+    ['pass', 'review', 'reject'].map((k) => [k, String(summary.outcomes.standard[k]), String(summary.outcomes['plain paper'][k])])));
   md.push(table('Accept decision, standard checks', ['', 'Checks'],
     Object.entries(a).filter(([k]) => k !== 'not_passed_because').map(([k, v]) => [k, String(v)])));
   md.push(table('Not passed because (standard checks)', ['Reason', 'Checks'],

@@ -107,6 +107,8 @@ Environment:
 | `MODEL` | the server's first model | The model id it asks for |
 | `PORT` | `3000` | The Node.js server's port, on 127.0.0.1 |
 
+`createReader({ modelUrl, accountLengths })` and `readCheck(image, { accountLengths })` take an optional map from a routing number to the account lengths that bank uses; a listed bank rejects any other length. It is empty by default.
+
 The model server speaks `GET /v1/models` and `POST /v1/chat/completions` (images as data URLs), one request at a time, greedy, with the repeat stop of `training/reading.py`. It ignores `response_format`; the Node.js layer checks every answer.
 
 `POST /api/read` takes the photo as the body (`content-type: image/jpeg`, `image/png` or `image/webp`) or as JSON `{"image": "data:image/...;base64,..."}`:
@@ -119,7 +121,8 @@ The JSON holds:
 
 | Key | Contents |
 | --- | --- |
-| `decision`, `reasons` | `pass` or `review`, and each reason as a code (`training/reading.py`'s `accept`; "no MICR line" for its "plain paper") with a sentence for people |
+| `decision`, `reasons` | `pass`, `review` or `reject`, and the reasons for it, each as a code with a sentence for people. A check is rejected when its served routing or account number cannot be a real one (decision 9: `rejectReasons` in `rules.js`, `reject_reasons` in `training/rules.py`) |
+| `review_reasons` | `training/reading.py`'s `accept`, unchanged ("no MICR line" for its "plain paper"): what would send the check to a person |
 | `fields` | The twelve fields as served: strings or null, `signature_present` true or false |
 | `amounts` | The two amounts in cents, as the rules parse them (null when one does not parse) |
 | `bank` | Both readings of the routing, account and check numbers (`whole`, `crop`, `agree`), `served_from`, and the rule that chose the whole photo's reading when only its routing number passes the check digit (`before_rule`: what would have been served without it) |

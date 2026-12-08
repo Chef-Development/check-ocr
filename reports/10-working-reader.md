@@ -4,8 +4,8 @@ All numbers come from the development set. **They are development results, not t
 
 ## Result
 
-- **The reader works end to end.** A photo goes into the Node.js layer, and the twelve fields come out with a pass-or-review decision. The layer reads the photo in report 07's mode D: whole photo, locate, turn an upside-down photo and start again, the three crops, and two readings of the bank numbers. A Python model server answers over the OpenAI chat-completions API. `scripts/demo.sh` starts both, and the page shows the decision first.
-- **Node.js gives Python's answers.** On all 180 development checks, served fields and decisions match on 172. The other 8 are explained one by one below:
+- **The reader works end to end.** A photo goes into the Node.js layer, and the twelve fields come out with a decision: pass, review or reject. The layer reads the photo in report 07's mode D: whole photo, locate, turn an upside-down photo and start again, the three crops, and two readings of the bank numbers. A Python model server answers over the OpenAI chat-completions API. `scripts/demo.sh` starts both, and the page shows the decision first.
+- **Node.js gives Python's answers.** On the 180 development checks, served fields and the accept decision match on 172. The other 8 are explained one by one below:
 
   | Cause | Checks |
   |---|---|
@@ -29,6 +29,17 @@ All numbers come from the development set. **They are development results, not t
   - Of the two extra primary checks, decision 5 gives one (0051-01).
   - The pixel difference gives the other (0035-02). There, sharp's crop happened to read a blurred digit right where PIL's crop did not.
   - The two runs read plain paper the same: 14 of 15.
+- **Three outcomes (decision 9, added to the brief on `main` during this session).** On development:
+
+  | | Pass | Review | Reject |
+  |---|---|---|---|
+  | Standard checks (165), Node.js | 135 | 29 | **1** |
+  | Plain-paper checks (15), Node.js | 0 | 0 | **15** |
+  | Standard checks, Python's readings under the same rule | 134 | 28 | 3 |
+
+  - **The one rejected standard check is 0040-00.** Its blurred MICR line was read out of order: a 6-digit routing number, and the check number as the account. Its routing and account numbers were both wrong.
+  - **Every plain-paper check is rejected.** None has a routing number, and a missing routing number is one of the rule's reasons (see question 1).
+  - **No check whose bank numbers are right is rejected.**
 - **Decision 5 fired on 2 checks.** It changed the served bank numbers on one, 0051-01: from the crop's wrong routing and account numbers to the whole photo's right ones. Both checks still go to review, as the rule requires.
 - **Speed: 10.2 s per check, one request at a time.** Python's batches of 8 took 3.8 s on a shared card, and 2.3 s alone in report 08.
   - The whole-photo reading alone takes 5.0 s.
@@ -36,8 +47,9 @@ All numbers come from the development set. **They are development results, not t
   - Batching was left out of this brief (decision 9).
 - **Node.js v26.14.0 (LTS)** is installed under `~/.local`, checked against nodejs.org's SHA-256. `sharp` 0.35.6 is the one dependency.
 - **Tests:**
-  - `npm test`: 41 tests, all pass, with a fake model server.
-  - `python -m unittest`: 240 tests, **OK** (226 from earlier briefs, 14 new).
+  - `npm test`: 47 tests, all pass, with a fake model server.
+  - `python -m unittest`: 242 tests, **OK** (226 from earlier briefs, 16 new).
+  - The reject rule runs on the same 32 cases on both sides.
 - **GPU:** nothing else was using the card. Before loading, torch saw 15.58 of 16.98 GB free; the Windows desktop holds the rest.
 
 ## What was built
@@ -75,11 +87,11 @@ All numbers come from the development set. **They are development results, not t
 | `pipeline.js` | `readCheck(image)`: decision 4, step for step. Merges the crop readings into the whole photo's (as `reading.merge`), applies decision 5 and calls the decision. Returns the twelve served fields, both amounts in cents, both readings of the bank numbers and where the served ones came from, the boxes, whether the photo was turned and by which rule, the three crops, every reply, problems, and milliseconds per step. |
 | `geometry.js` | Port of `crops.py` and `reading.py`'s geometry: box parsing, the upside-down rule, reading rectangles with the shrink rule, the separating-axes overlap test, the cut, the scale, the turned box. It includes Python's `round()` (halves to even). |
 | `images.js` | sharp: decoding to RGB, turning by 180 degrees, cutting and scaling, PNG. See [Scaling](#scaling-sharp-against-pil). |
-| `rules.js` | Strict parsing unchanged. New: `bankReadings` (the two readings), `bankSource` (decision 5), `accept` (`reading.accept`, line for line) and each reason in plain words. The old `review()` is gone: decision 6 replaces it. |
+| `rules.js` | Strict parsing unchanged. New: `bankReadings` (the two readings), `bankSource` (decision 5), `accept` (`reading.accept`, line for line), `rejectReasons` and `outcome` (decision 9), and each reason in plain words. The old `review()` is gone: decisions 6 and 9 replace it. `training/rules.py` has the Python port of the reject rule. |
 | `scoring.js` | Port of `training/scoring.py`'s `score_full`. |
 | `evaluate.js` | `node node/evaluate.js --set development`: refuses any other set, checks every check against the manifest, reads one check at a time and scores it. |
 | `server.js` | `GET /` serves the page. `POST /api/read` takes the photo as the raw body or as JSON with a data URL. |
-| `public/index.html` | The page, no framework. In order: the decision and its reasons in plain words, the twelve fields, the two amounts side by side with their parsed values, both readings of the bank numbers with which one was served, and the three crops the model read with its replies. Then the photo with the model's boxes drawn on it, and the time per step. |
+| `public/index.html` | The page, no framework. In order: the decision and its reasons in plain words (a rejection in red with a border and "not sent to a person", a review in amber), the twelve fields, the two amounts side by side with their parsed values, both readings of the bank numbers with which one was served, and the three crops the model read with its replies. Then the photo with the model's boxes drawn on it, and the time per step. |
 | `reading.json` | Decision 7. Crop margins, shrink steps, crop size in tokens, token side, upscale limit, smallest crop side, and the five token limits. `training/crops.py` and `training/reading.py` now read them from here; the values are unchanged, and a test pins them. |
 
 **What goes to the server.**
@@ -124,7 +136,7 @@ The fixture holds 1,097 crops: 309 shrunk, 140 where even the bare box reaches t
 
 ### Tests with a fake model server
 
-`node/test/pipeline.test.js`, `server.test.js`, `rules.test.js`, `images.test.js` and `geometry.test.js`: 41 tests. With a fake OpenAI-compatible server that answers by task:
+`node/test/pipeline.test.js`, `server.test.js`, `rules.test.js`, `images.test.js` and `geometry.test.js`: 47 tests. With a fake OpenAI-compatible server that answers by task:
 
 - an upright photo: five requests, a pass, the served fields;
 - each request carries its prompt, token limit and schema; the photo goes as it came, the crops as PNG;
@@ -137,6 +149,17 @@ The fixture holds 1,097 crops: 309 shrunk, 140 where even the bare box reaches t
 - a locate reply that is not JSON: no crops, and review with "no MICR line";
 - values of the wrong type are served as null;
 - **each rule of the decision on its own:** no MICR line, routing check, routing readings differ, account readings differ, the check number not compared, an amount that does not parse, amounts that disagree, an impossible date, a date past next year, a blank payee, no signature, wrong types, no reply at all;
+- **decision 9 through the pipeline:**
+  - a routing number failing its check digit is rejected, with its reason in words;
+  - a 4-digit account number is rejected;
+  - readings that only differ are reviewed;
+  - no number line is rejected;
+  - the bank account lengths a caller passes reject other lengths;
+- **decision 9 on its own:** 32 cases in `node/test/fixtures/reject.json`, run by both `rules.test.js` and `tests/test_working_reader.py`. They cover:
+  - every routing reason: missing, blank, a number instead of text, 8 or 10 digits, a space, a letter, all zeros, prefixes 13 and 50, prefix 80 allowed, a failed check digit;
+  - every account reason: missing, blank, 4 / 5 / 17 / 18 digits, spaces and dashes between digits, separators counted for nothing, a letter, a MICR symbol, a leading or trailing dash, surrounding spaces;
+  - both numbers wrong at once;
+  - the per-bank lengths: a length that fits, one that does not, another bank's lengths, separators dropped first;
 - **decision 5 in each of its cases:**
   - only the whole photo passes (its three numbers are served, and the check still goes to review);
   - only the crop passes;
@@ -324,6 +347,43 @@ It fired on 2 of 180 checks:
 - **Report 08's other blurred checks:** on 0040-00 neither routing reading passes, so the rule does not fire. On 0035-02, Python's run had neither passing; one-at-a-time reading made the crop right (see above).
 - **No check that passes is touched,** since the rule fires only when the readings differ.
 
+### Three outcomes (decision 9)
+
+**The rule.** Decision 9 was added to the brief on `main` while this session ran (commit `32ac882`), and is built as written:
+
+- a check is **rejected**, with no person, when its routing or account number as served cannot be a real one:
+  - **routing:** missing, not nine digits, all zeros, an unassigned prefix, or a failed check digit;
+  - **account:** missing, anything but digits once spaces and dashes between digits are dropped, or fewer than 5 or more than 17 digits;
+- the caller may pass `accountLengths`, a map from a routing number to the account lengths that bank uses; a listed bank rejects any other length. It is empty by default;
+- everything else that fails accept is **review**, and **pass** is unchanged;
+- a rejection's reasons are the reject rule's, in words; `review_reasons` keeps accept's.
+
+**One reading of the rule.** Part 2 requires that a whole-photo reply that is not valid JSON goes to review. Such a reply serves no routing number, which the rule alone would reject. A garbled reply says nothing about the check, so it goes to review: the reject rule applies only when the whole-photo reading was valid JSON.
+
+**Outcomes on development.** These come from the served fields of the 180-check run. The Node.js and Python ports give the same outcome and reasons on all 180, and the four photos sent to the live server (below) came back the same.
+
+| | Pass | Review | Reject |
+|---|---|---|---|
+| **Node.js, standard (165)** | **135** | **29** | **1** |
+| **Node.js, plain paper (15)** | 0 | 0 | **15** |
+| Python's readings, standard | 134 | 28 | 3 |
+| Python's readings, plain paper | 0 | 0 | 15 |
+
+**Rejected, check by check:**
+
+| Check | Routing served | Account served | Reasons | Label |
+|---|---|---|---|---|
+| 0040-00 | 285964 | 7411 | routing number not nine digits; account number too short | 288777841 / 12285964 |
+| 15 plain-paper checks | none | none | routing number missing; account number missing | none |
+
+- **0040-00 is right to reject.** The MICR crop of a blurred photo read the account number as the routing number (and dropped two digits), and the check number as the account. Both served numbers are wrong.
+- **Python's readings would add two rejects,** both on blurred MICR lines:
+  - **0035-02**, routing 376289262: prefix 37 is not assigned. In Node.js the crop read it right.
+  - **0051-01**, routing 061893204: a failed check digit. In Node.js decision 5 served the whole photo's right numbers.
+  - On these two checks, rejecting would have thrown away checks whose numbers one of the two readings had right.
+- **No standard check with right bank numbers is rejected.**
+- **The plain-paper checks** have no MICR line, so no routing or account number is ever served, and the rule rejects all 15 (question 1).
+
 ### Seconds per check
 
 Node.js, one request at a time, means over all 180 checks (`performance.now`, milliseconds per step from `timings_ms`):
@@ -361,13 +421,14 @@ Node.js, one request at a time, means over all 180 checks (`performance.now`, mi
 
 **The README** has a new section, "Run the reader": the two commands, the six environment variables, and what the JSON holds.
 
-**Three development photos sent to the page's endpoint:**
+**Development photos sent to the page's endpoint.** The first three were sent before decision 9 was built and sent again after; their outcomes did not change.
 
 | Photo | Decision | Turned | Seconds (in Node.js) |
 |---|---|---|---|
 | development-0001-01 | pass | no | 12.1 (first request after start) |
 | development-0009-02 | pass | **yes** | 19.1 |
 | development-0051-01 | review: routing and account readings differ, date | no | 9.9 |
+| development-0040-00 (after decision 9 was added) | **reject**: routing number not nine digits, account number too short | no | 10.3 |
 
 **One request and its JSON.**
 
@@ -382,9 +443,32 @@ The three crop images are shortened here; each is a complete PNG data URL in the
 {
  "decision": "review",
  "reasons": [
-  {"code": "routing_number readings differ", "text": "The two readings of the routing number (whole photo and close-up) differ."},
-  {"code": "account_number readings differ", "text": "The two readings of the account number (whole photo and close-up) differ."},
-  {"code": "date", "text": "The date is missing or is not a real date."}
+  {
+   "code": "routing_number readings differ",
+   "text": "The two readings of the routing number (whole photo and close-up) differ."
+  },
+  {
+   "code": "account_number readings differ",
+   "text": "The two readings of the account number (whole photo and close-up) differ."
+  },
+  {
+   "code": "date",
+   "text": "The date is missing or is not a real date."
+  }
+ ],
+ "review_reasons": [
+  {
+   "code": "routing_number readings differ",
+   "text": "The two readings of the routing number (whole photo and close-up) differ."
+  },
+  {
+   "code": "account_number readings differ",
+   "text": "The two readings of the account number (whole photo and close-up) differ."
+  },
+  {
+   "code": "date",
+   "text": "The date is missing or is not a real date."
+  }
  ],
  "fields": {
   "routing_number": "061893201",
@@ -400,39 +484,131 @@ The three crop images are shortened here; each is a complete PNG data URL in the
   "memo": "membership",
   "signature_present": true
  },
- "amounts": {"figures_cents": 36000, "words_cents": 36000},
+ "amounts": {
+  "figures_cents": 36000,
+  "words_cents": 36000
+ },
  "bank": {
-  "routing_number": {"whole": "061893201", "crop": "061893204", "agree": false},
-  "account_number": {"whole": "1837812281", "crop": "4837812281", "agree": false},
-  "check_number": {"whole": "5834", "crop": "5834", "agree": true},
+  "routing_number": {
+   "whole": "061893201",
+   "crop": "061893204",
+   "agree": false
+  },
+  "account_number": {
+   "whole": "1837812281",
+   "crop": "4837812281",
+   "agree": false
+  },
+  "check_number": {
+   "whole": "5834",
+   "crop": "5834",
+   "agree": true
+  },
   "served_from": "whole",
   "rule": "the routing readings differ and only the whole-photo reading passes its check digit",
-  "before_rule": {"routing_number": "061893204", "account_number": "4837812281", "check_number": "5834"}
+  "before_rule": {
+   "routing_number": "061893204",
+   "account_number": "4837812281",
+   "check_number": "5834"
+  }
  },
  "whole_reading_valid": true,
  "kept": {},
  "turned": false,
  "turn_rule": "micr",
- "image_size": [1420, 1065],
+ "image_size": [
+  1420,
+  1065
+ ],
  "boxes": {
-  "photo": {"micr_line": [253, 645, 671, 702], "amount_numeric": [709, 448, 797, 475], "amount_written": [262, 501, 691, 543]}
+  "photo": {
+   "micr_line": [
+    253,
+    645,
+    671,
+    702
+   ],
+   "amount_numeric": [
+    709,
+    448,
+    797,
+    475
+   ],
+   "amount_written": [
+    262,
+    501,
+    691,
+    543
+   ]
+  }
  },
  "boxes_on_photo": {
-  "micr_line": [359.3, 686.9, 952.8, 747.6],
-  "amount_numeric": [1006.8, 477.1, 1131.7, 505.9],
-  "amount_written": [372.0, 533.6, 981.2, 578.3]
+  "micr_line": [
+   359.3,
+   686.9,
+   952.8,
+   747.6
+  ],
+  "amount_numeric": [
+   1006.8,
+   477.1,
+   1131.7,
+   505.9
+  ],
+  "amount_written": [
+   372.0,
+   533.6,
+   981.2,
+   578.3
+  ]
  },
  "locate_valid": true,
  "crops": {
-  "micr_crop": {"rect": [325.87, 665.68, 986.21, 768.88], "shrink": 1, "size": [1296, 202],
-                "image": "data:image/png;base64,iVBORw0KGgoAAAANSU...",
-                "reply": "{\"routing_number\": \"061893204\", \"account_number\": \"4837812281\", \"check_number\": \"5834\"}"},
-  "amount_numeric_crop": {"rect": [990.96, 467.06, 1147.56, 515.94], "shrink": 1, "size": [628, 196],
-                          "image": "data:image/png;base64,iVBORw0KGgoAAAANSU...",
-                          "reply": "{\"amount_numeric\": \"360.00\"}"},
-  "amount_written_crop": {"rect": [347.44, 517.91, 1005.82, 593.95], "shrink": 1, "size": [1508, 174],
-                          "image": "data:image/png;base64,iVBORw0KGgoAAAANSU...",
-                          "reply": "{\"amount_written\": \"THREE HUNDRED SIXTY AND XX/100\"}"}
+  "micr_crop": {
+   "rect": [
+    325.87,
+    665.68,
+    986.21,
+    768.88
+   ],
+   "shrink": 1,
+   "size": [
+    1296,
+    202
+   ],
+   "image": "data:image/png;base64,iVBORw0KGgoAAAANSU...",
+   "reply": "{\"routing_number\": \"061893204\", \"account_number\": \"4837812281\", \"check_number\": \"5834\"}"
+  },
+  "amount_numeric_crop": {
+   "rect": [
+    990.96,
+    467.06,
+    1147.56,
+    515.94
+   ],
+   "shrink": 1,
+   "size": [
+    628,
+    196
+   ],
+   "image": "data:image/png;base64,iVBORw0KGgoAAAANSU...",
+   "reply": "{\"amount_numeric\": \"360.00\"}"
+  },
+  "amount_written_crop": {
+   "rect": [
+    347.44,
+    517.91,
+    1005.82,
+    593.95
+   ],
+   "shrink": 1,
+   "size": [
+    1508,
+    174
+   ],
+   "image": "data:image/png;base64,iVBORw0KGgoAAAANSU...",
+   "reply": "{\"amount_written\": \"THREE HUNDRED SIXTY AND XX/100\"}"
+  }
  },
  "replies": {
   "full": "{\"routing_number\": \"061893201\", \"account_number\": \"1837812281\", \"check_number\": \"5834\", \"amount_numeric\": \"360.00\", \"amount_written\": \"THREE HUNDRED SIXTY AND XX/100\", \"date\": null, \"payee\": \"jennifer maxwell\", \"payer_name\": \"Michael R. Weaver\", \"payer_address\": \"9281 Eagle Drive Apt 36A\\nMarshall, KY 17480\", \"bank_name\": \"Oakenhollow Bank and Trust\", \"memo\": \"membership\", \"signature_present\": true}",
@@ -442,9 +618,17 @@ The three crop images are shortened here; each is a complete PNG data URL in the
   "amount_written_crop": "{\"amount_written\": \"THREE HUNDRED SIXTY AND XX/100\"}"
  },
  "problems": [],
- "timings_ms": {"decode": 5.6, "full": 4991.7, "locate": 2490.1, "cut": 32.7, "micr_crop": 1264.8,
-                "amount_numeric_crop": 432.9, "amount_written_crop": 654.3, "total": 9874.4},
- "seconds": 9.874
+ "timings_ms": {
+  "decode": 5.6,
+  "full": 4770.5,
+  "locate": 2596.5,
+  "cut": 29.8,
+  "micr_crop": 1298.4,
+  "amount_numeric_crop": 424.4,
+  "amount_written_crop": 664.1,
+  "total": 9791.3
+ },
+ "seconds": 9.791
 }
 ```
 
@@ -454,6 +638,8 @@ This is the decision-5 check. The crop misread the blurred routing and account n
 
 - **Enlarging uses sharp's `affine`, not `resize`.** Both are sharp. `resize` sampled off PIL's pixel centres when enlarging, which every development crop is. See [Scaling](#scaling-sharp-against-pil).
 - **"No MICR line" comes from the model's locate box,** not from a label. It matched the label on all 180 development checks.
+- **A whole-photo reply that is not JSON is reviewed, never rejected,** as Part 2 requires; decision 9 applies only to a valid reading. See [Three outcomes](#three-outcomes-decision-9).
+- **Decision 9 arrived mid-session.** The brief on `main` gained it (commit `32ac882`) after this session had started from the earlier text. It is built, tested on both sides, and measured on development from the served readings of the 180-check run. Since the rule depends on nothing but served fields, the run was not repeated.
 - **What decision 5 serves.** It serves the chosen reading's three numbers as that reading gives them, nulls included.
 - **Per-task schemas.** Node.js sends a JSON schema for each task in `response_format`; our server ignores it.
 - **What the decoding does not do,** as training did not:
@@ -466,7 +652,8 @@ This is the decision-5 check. The crop misread the blurred routing and account n
 
 ## Questions for the project owner
 
-1. **Phone photos carry an EXIF orientation.** A photo held sideways is stored sideways with a tag that says so. Training never applied the tag, and neither does the reader, so the model sees such a photo sideways, which mode D cannot turn. Should the Node.js layer apply the EXIF orientation before reading? Or should it refuse such photos, with the input checks that come with the calibration set? It changes nothing on development, where no photo has the tag.
+1. **Should a check with no MICR line be rejected, or reviewed?** Decision 9 rejects a missing routing number, so every plain-paper check is rejected with no person: all 15 on development. Decision 6 already kept them from passing, but sent them to a person. If plain-paper checks should still reach a person, "routing number missing" and "account number missing" could stay review when the locate step found no MICR line, and reject only a number that was read but cannot be real.
+2. **Phone photos carry an EXIF orientation.** A photo held sideways is stored sideways with a tag that says so. Training never applied the tag, and neither does the reader, so the model sees such a photo sideways, which mode D cannot turn. Should the Node.js layer apply the EXIF orientation before reading? Or should it refuse such photos, with the input checks that come with the calibration set? It changes nothing on development, where no photo has the tag.
 
 ## Files
 
@@ -475,10 +662,10 @@ This is the decision-5 check. The crop misread the blurred routing and account n
   - new: `node/geometry.js`, `node/images.js`, `node/scoring.js`, `node/evaluate.js`, `node/reading.json`, `node/package-lock.json`;
   - rewritten: `node/pipeline.js`, `node/server.js`, `node/public/index.html`;
   - changed: `node/rules.js` (`accept`, `bankReadings`, `bankSource`, reasons; `review` removed), `node/package.json` (`sharp`, `engines`).
-- **Node.js tests:** `node/test/pipeline.test.js`, `geometry.test.js`, `images.test.js`, `fake-model.js`, `fixtures/geometry.json`; `rules.test.js` and `server.test.js` updated.
+- **Node.js tests:** `node/test/pipeline.test.js`, `geometry.test.js`, `images.test.js`, `fake-model.js`, `fixtures/geometry.json`, `fixtures/reject.json` (shared with Python); `rules.test.js` and `server.test.js` updated.
 - **Python:**
   - new: `training/geometry_fixture.py` (writes the fixture), `training/parity10.py` (the comparison);
-  - changed: `training/crops.py` and `training/reading.py` (read `node/reading.json`).
+  - changed: `training/crops.py` and `training/reading.py` (read `node/reading.json`), `training/rules.py` (the reject rule's port).
 - **Python tests:** `tests/test_server.py`, `tests/test_working_reader.py`.
 - **Demo:** `scripts/demo.sh`.
 - `README.md`, and this report.

@@ -100,7 +100,7 @@ test('an invalid or null crop reply keeps the whole-photo reading', async (t) =>
 
 test('a whole-photo reply that is not JSON goes to review and does not crash', async (t) => {
   const { result } = await read(t, { full: '{"routing_number": "0110' });
-  assert.equal(result.decision, 'review');
+  assert.equal(result.decision, 'review', 'nothing was read, so nothing is rejected');
   assert.equal(result.whole_reading_valid, false);
   assert.equal(result.fields.payee, null);
   assert.deepEqual(result.reasons.map((r) => r.code), ['routing check', 'routing_number readings differ',
@@ -149,13 +149,49 @@ test('decision 5: only the crop routing passes, so the crop is served (as withou
 });
 
 test('decision 5: both or neither passing, the crop is served', async (t) => {
-  for (const [w, c] of [['011000015', '021000021'], ['011000016', '011000017']]) {
+  for (const [w, c, decision] of [['011000015', '021000021', 'review'], ['011000016', '011000017', 'reject']]) {
     const { result } = await read(t, { full: whole(w), micr_crop: micr(c) });
     assert.equal(result.fields.routing_number, c);
     assert.equal(result.bank.served_from, 'crop');
     assert.equal(result.bank.before_rule, null);
-    assert.equal(result.decision, 'review');
+    assert.equal(result.decision, decision);
   }
+});
+
+// Decision 9, through the pipeline.
+test('decision 9: a served routing number that cannot be real is rejected, with its reasons', async (t) => {
+  const { result } = await read(t, { full: whole('011000016'), micr_crop: micr('011000016') });
+  assert.equal(result.decision, 'reject');
+  assert.deepEqual(result.reasons.map((r) => r.code), ['routing number check digit']);
+  assert.match(result.reasons[0].text, /check digit/);
+  assert.deepEqual(result.review_reasons.map((r) => r.code), ['routing check']);
+});
+
+test('decision 9: a short account number is rejected; differing readings alone are reviewed', async (t) => {
+  const { result } = await read(t, { full: whole(GOOD.routing_number, '1234'), micr_crop: micr(GOOD.routing_number, '1234') });
+  assert.equal(result.decision, 'reject');
+  assert.deepEqual(result.reasons.map((r) => r.code), ['account number too short']);
+  const { result: differ } = await read(t, { micr_crop: micr(GOOD.routing_number, '87654321') });
+  assert.equal(differ.decision, 'review');
+  assert.deepEqual(differ.reasons.map((r) => r.code), ['account_number readings differ']);
+});
+
+test('decision 9: no number line (plain paper) is rejected', async (t) => {
+  const { result } = await read(t, {
+    full: whole(null, null, null), locate: JSON.stringify({ ...UPRIGHT, micr_line: null }),
+  });
+  assert.equal(result.decision, 'reject');
+  assert.deepEqual(result.reasons.map((r) => r.code), ['routing number missing', 'account number missing']);
+  assert.equal(result.review_reasons[0].code, 'no MICR line');
+});
+
+test('decision 9: the bank account lengths a caller passes', async (t) => {
+  const { url } = await fakeModel(t, answers());
+  const readCheck = createReader({ modelUrl: url, accountLengths: { [GOOD.routing_number]: [10] } });
+  const result = await readCheck(await photo());
+  assert.equal(result.decision, 'reject');
+  assert.deepEqual(result.reasons.map((r) => r.code), ['account number length not used by this bank']);
+  assert.equal((await readCheck(await photo(), { accountLengths: {} })).decision, 'pass');
 });
 
 test('decision 5: readings that agree change nothing', async (t) => {

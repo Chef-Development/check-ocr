@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from training import crops, evaluate as ev, evaluate07 as e7, examples, images, reading, scoring, sets
+from training import crops, evaluate as ev, evaluate07 as e7, examples, images, reading, rules, scoring, sets
 from training.sets import REPO
 
 PY_STEPS = REPO / "runs" / "08" / "generate" / "new-adapter" / "development.jsonl"
@@ -199,7 +199,7 @@ def main():
                 "reasons": dict(reasons)}
 
     accept = {"python": accept_counts(lambda c: py[c]["passes"], lambda c: py[c]["why"], lambda c: py[c]),
-              "node": accept_counts(lambda c: node[c]["decision"] == "pass", lambda c: node[c]["reasons"],
+              "node": accept_counts(lambda c: not node[c]["reasons"], lambda c: node[c]["reasons"],
                                     lambda c: node[c]["scores"])}
 
     replay = Replay(args.replay) if args.replay else None
@@ -209,7 +209,7 @@ def main():
         pf, nf = python_fields(s), r["fields"]
         fields = {k: {"python": pf[k], "node": nf[k], "label": labels[cid][k]} for k in FIELDS if pf[k] != nf[k]}
         p_why = [REASON_NAMES.get(w, w) for w in s["why"]]
-        decision = {"python": "pass" if s["passes"] else "review", "node": r["decision"]}
+        decision = {"python": "pass" if s["passes"] else "review", "node": "review" if r["reasons"] else "pass"}
         reasons_differ = sorted(p_why) != sorted(r["reasons"])
         if not fields and decision["python"] == decision["node"] and not reasons_differ:
             continue
@@ -267,8 +267,34 @@ def main():
                           "label": {k: lab[k] for k in reading.BANK_FIELDS},
                           "right_before": [k for k in reading.BANK_FIELDS if r["bank"]["before_rule"][k] == lab[k]],
                           "right_after": [k for k in reading.BANK_FIELDS if r["fields"][k] == lab[k]],
-                          "decision": r["decision"], "reasons": r["reasons"]})
+                          "decision": "review" if r["reasons"] else "pass", "reasons": r["reasons"]})
 
+    # Decision 9 on both readings' served fields, by the Python port (node/test/fixtures/reject.json
+    # holds it to the Node.js one). A whole-photo reply that is not JSON is never rejected.
+    def outcome_of(fields, valid, why):
+        return rules.outcome(rules.reject_reasons(fields) if valid else [], why)
+
+    outcomes, rejected_because, outcome_rows = {}, {}, []
+    for who in ("python", "node"):
+        counts = {g: collections.Counter() for g in ev.GROUPS}
+        because = collections.Counter()
+        for cid in labels:
+            if who == "python":
+                f, valid, why = py[cid]["fields"], py[cid]["fields"] is not None, py[cid]["why"]
+            else:
+                f, valid, why = node[cid]["fields"], node[cid]["whole_reading_valid"], node[cid]["reasons"]
+            o = outcome_of(f, valid, why)
+            counts[ev.group(labels[cid])][o] += 1
+            if o == "reject":
+                because.update(rules.reject_reasons(f))
+            if who == "node":
+                outcome_rows.append({"id": cid, "outcome": o, "plain": sets.is_plain_paper(labels[cid]),
+                                     "reject": rules.reject_reasons(f) if o == "reject" else [],
+                                     "primary_right": bool(node[cid]["scores"]["primary"]),
+                                     "routing_right": bool(node[cid]["scores"]["routing_number"]),
+                                     "account_right": bool(node[cid]["scores"]["account_number"])})
+        outcomes[who] = {g: dict(c) for g, c in counts.items()}
+        rejected_because[who] = dict(because)
     agreement = step_agreement(node, py_steps)
     pixels = compare_pixels(labels, node, node_dir)
     steps = ("decode", "full", "locate", "turn", "full_turned", "locate_turned", "cut", "micr_crop",
@@ -280,7 +306,8 @@ def main():
     py_time = {k: sum(st.get(p, {}).get("seconds", 0) for st in py_steps.values()) / len(py_steps) for k, p in py_map.items()}
     py_time["total"] = sum(py[c]["seconds"] for c in labels) / len(labels)
 
-    results = {"measures": measures, "accept": accept, "scoring_port_disagreements": port,
+    results = {"measures": measures, "accept": accept, "outcomes": outcomes, "rejected_because": rejected_because,
+               "rejected_standard": [o for o in outcome_rows if o["outcome"] == "reject" and not o["plain"]], "scoring_port_disagreements": port,
                "step_agreement": agreement, "differences": diffs, "causes": dict(causes), "bank_rule": bank_rule,
                "pixels": pixels, "seconds": {"node": node_time, "python_batch_8": py_time},
                "turned": {"node": sum(r["turned"] for r in node.values()),
@@ -298,6 +325,12 @@ def main():
     md.append(ev.table("Not passed because (standard checks)", ["Reason", "Python", "Node.js"],
                        [[k, str(accept["python"]["reasons"].get(k, 0)), str(accept["node"]["reasons"].get(k, 0))]
                         for k in reasons]))
+    md.append(ev.table("Outcomes (decision 9)", ["Outcome", "Python, standard", "Node.js, standard",
+                                                   "Python, plain paper", "Node.js, plain paper"],
+                       [[o] + [str(outcomes[w][g].get(o, 0)) for g in ev.GROUPS for w in ("python", "node")][::1]
+                        for o in ("pass", "review", "reject")]))
+    md.append("**Rejected because**\n\n```\n" + json.dumps({"by_reason": rejected_because, "standard_checks_rejected":
+                                                            results["rejected_standard"]}, indent=1) + "\n```\n")
     md.append(ev.table("Same reply text, by step", ["Step", "Same"],
                        [[k, f"{a} of {b}"] for k, (a, b) in agreement.items()]))
     md.append(ev.table("Seconds per check, by step", ["Step", "Node.js, one at a time", "Python, batches of 8"],
