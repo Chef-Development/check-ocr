@@ -17,9 +17,10 @@ Expectation, written before the run: no wrong field on the development error she
 3. **Stroke width is the writer's own,** scaled with the character. Measure it without thinning. Where a check's median stroke would be under 0.25 mm, grow that check's ink evenly up to 0.25 mm. Report the distribution of stroke width in mm over the training checks and how many were grown.
 4. **The pen keeps its ink:** colour, density, grain and the felt blur, applied to the filled ink as now. Its width no longer changes a sample. Whatever the code itself draws from strokes (punctuation and other drawn marks, the signature) is drawn at the check's median stroke width, so it matches the handwriting. The label's pen width records that width.
 5. **Cursive words keep every separate part that `with_marks` keeps.**
-6. **The warp stays at a quarter.**
-7. **Nothing else changes.** Same seed and manifests, same years, same model, adapter settings, task mix and two passes, and the reading is mode D.
-8. **Sets rendered:** training, development and probes. Test and calibration stay unrendered until the freeze.
+6. **A hand-printed lowercase i or j with no dot gets one.** Report 08 found that 63% of the NIST lowercase i's have no dot in the image, and on the sample checks they read as a slash or an l ("S/x Hundred", "phll/lps"). Draw the missing dot at the check's stroke width, above the stem, with a little jitter from a random stream of its own, so nothing else on a check changes. One writer in ten, chosen by a hash of the writer's ID, keeps dotless letters, so the model still meets them. Say whether the NIST images lost their dots in segmentation or the writers left them out, if the data can tell.
+7. **The warp stays at a quarter.**
+8. **Nothing else changes.** Same seed and manifests, same years, same model, adapter settings, task mix and two passes, and the reading is mode D.
+9. **Sets rendered:** training, development and probes. Test and calibration stay unrendered until the freeze.
 
 ## Rules
 
@@ -31,12 +32,13 @@ Expectation, written before the run: no wrong field on the development error she
 
 ## Part 1: the generator
 
-Make the change, with tests: a filled loop stays filled, an open loop stays open, a dot keeps its size, a short bar keeps its length, the pen's width does not change a sample, and no drawing path calls the thinning.
+Make the change, with tests: a filled loop stays filled, an open loop stays open, a dot keeps its size, a short bar keeps its length, a dotless i gets a dot and a dotted one gets no second dot, the pen's width does not change a sample, and no drawing path calls the thinning.
 
 **Gate, before any set is rendered.** Draw the audit's test characters through the generator's own functions at warp ¼ with plain ink, four seeds:
 
 - digits at least 99.65%, capitals at least 98.2%, lowercase at least 94.0% (report 08's ceiling: 99.74%, 98.38%, 94.23%);
 - the same for each pen kind, reported, not gated;
+- lowercase i read as l, with and without the added dots, beside report 08's 103 test errors;
 - render the development checks of report 08's error sheets again and make the sheets with the NIST source, the brief 08 drawing and the new drawing side by side. Look at them. For each of the five fields report 08 put down to the generator (0005-01, 0005-02, 0015-00, 0023-02, 0026-02), say whether the character now matches its source;
 - render 24 sample checks to `runs/09/samples/` with a contact sheet and the field sheets, and look at them for new faults: jagged or stepped edges, ink that looks pasted on, strokes too thin to survive the camera, a memo line whose weight clashes with the rest, drawn marks that do not match the handwriting.
 
