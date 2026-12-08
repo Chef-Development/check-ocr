@@ -16,6 +16,7 @@ So turn the reader's page into a deposit form. The customer uploads a photo, the
    - Routing and account: filled when both readings agree and the number passes the reject rule. Otherwise the field is empty and both readings are shown beside it.
    - Amount: filled when the figures and the words both parse and agree. Otherwise empty, with both shown.
    - The other fields: filled with what was read.
+   - **An empty field always says why,** in plain words beside it, with what was read where that helps. For example: "We read this number two ways, 061893201 and 061893204. Type the one on your check." "The amount in numbers ($60.00) and in words (six dollars) do not match. Enter the check's amount." "We could not find the line of numbers at the bottom of this check." "We could not read the date." The server sends the reason with the form's starting values; the page does not work it out. Every reason a field can be empty for has a test.
 4. **Errors block the submit.** The customer has to fix them:
    - routing number: brief 10's reject rule (nine digits, an assigned prefix, not all zeros, a correct check digit);
    - account number: brief 10's reject rule (digits only once spaces and dashes are dropped, 5 to 17 digits, the bank's own lengths where `accountLengths` lists the bank);
