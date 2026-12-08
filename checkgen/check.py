@@ -10,6 +10,9 @@ set's donors (several only if no single donor has them all); the label
 counts them in style.borrowed_letters. The pen is tied to the writing: a
 thick pen makes the writer write a little larger, and the pen is then thinned
 to stay under an eighth of the smallest capital height and to keep loops open.
+Solid parts (Line.solids, their centre regions) are inked by the pen like
+strokes; dots (Line.fills) are inked at their own size; neither fits the pen
+(brief 08).
 """
 
 import dataclasses
@@ -47,8 +50,9 @@ def _r(seed, set_name, unit, index, purpose):
     return rng(seed, "check", set_name, unit, index, purpose)
 
 
-def _box_of(segs, pad):
-    xs, ys = segs[..., 0], segs[..., 1]
+def _box_of(segs, pad, fills=()):
+    pts = np.concatenate([segs.reshape(-1, 2)] + [np.asarray(q).reshape(-1, 2) for q in fills])
+    xs, ys = pts[:, 0], pts[:, 1]
     return (float(xs.min() - pad), float(ys.min() - pad), float(xs.max() + pad), float(ys.max() + pad))
 
 
@@ -57,12 +61,14 @@ def _fit(line, zone, pad):
 
 
 def _write(line, zone, r, pad):
-    """Fit and place a line; pad is the pen's reach beyond the stroke centre."""
+    """Fit and place a line; pad is the pen's reach beyond the stroke centre. (segments, solids, fills)"""
     jitter = float(np.clip(r.normal(0, 2), -JITTER_PX, JITTER_PX))
     xs, ys = _fit(line, zone, pad)
     slack = max(0.0, (zone.x1 - zone.x0) - line.width * xs)
     x = zone.x0 + slack * float(r.uniform(0, 0.25))
-    return hw.placed(line, x, zone.baseline + jitter, xs, ys)
+    y = zone.baseline + jitter
+    return (hw.placed(line, x, y, xs, ys), hw.placed_fills(line, x, y, xs, ys, "solids"),
+            hw.placed_fills(line, x, y, xs, ys))
 
 
 def _fill_line(segs, zone, r):
@@ -147,12 +153,14 @@ def make_check(seed: str, set_name: str, unit: int, index: int, hand, variant: s
         cap_px, loop_px = min(cap_px, line.cap * ys), min(loop_px, line.loop_min * ys)
     pen = pen_mod.fitted(pen, cap_px, loop_px, hw.LOOP_OPEN)
 
-    drawn, boxes, strokes = dict(form.printed), {}, []
+    drawn, boxes, strokes, solids, fills = dict(form.printed), {}, [], [], []
     pad = pen.width_px / 2 + 1
     for name, line in lines.items():
-        segs = _write(line, form.zones[name], r_hand, pad)
+        segs, sol, fil = _write(line, form.zones[name], r_hand, pad)
         strokes.append(segs)
-        boxes[name] = _box_of(segs, pad)
+        solids += sol
+        fills += fil
+        boxes[name] = _box_of(segs, pad, sol + fil)
         drawn[name] = line.text
         if name == "amount_written" and r_hand.random() < FILL_LINE_SHARE:
             strokes.append(_fill_line(segs, form.zones[name], r_hand))
@@ -172,7 +180,12 @@ def make_check(seed: str, set_name: str, unit: int, index: int, hand, variant: s
     canvas = np.full((h * pen_mod.SS, w * pen_mod.SS), 255, np.uint8)
     for segs in strokes:
         pen_mod.draw_segments(canvas, segs)
-    pen_mod.apply_ink(img, pen_mod.ink_alpha(canvas, pen, _r(seed, set_name, unit, index, "ink")), pen)
+    pen_mod.draw_fills(canvas, solids)   # the pen inks a solid part's centre region like a stroke
+    filled = None
+    if fills:
+        filled = np.full_like(canvas, 255)
+        pen_mod.draw_fills(filled, fills)
+    pen_mod.apply_ink(img, pen_mod.ink_alpha(canvas, pen, _r(seed, set_name, unit, index, "ink"), filled), pen)
 
     if not plain:
         boxes.update({k: form.boxes[k] for k in ("payer_name", "payer_address", "bank_name", "check_number")})

@@ -2,14 +2,10 @@
 # (data/ is never committed); only their label hashes and check counts are public.
 # Checks per set:
 # training: 19968
-# calibration: 5000
 # probes: 1000
-# test: 540
 # development: 180
 # development_clean: 180
-7972b13fa4e4171a77320499c30af6633e8a6d6bd6e9e6bd85fd4d545d724350  data/sets/training/labels.jsonl
-1cd00fee1a37483116b75418addd0925dcfad948b1918587225a1f88761186da  data/sets/calibration/labels.jsonl
-74175eda7a795427da8828b869a9807c79571e83e191d28cd33cd04339514354  data/sets/probes/labels.jsonl
-d6eea42c40240b18be52d81f6d0798cfda1e4e00eef3cb97e6f2c7b5e8a978c0  data/sets/test/labels.jsonl
-00ed33f39a8c5c9d3dfa4f1012f230dab504f8e0b6049b66dba61844f55303b3  data/sets/development/labels.jsonl
-c0f13ca40e7e9f3453b16ec0ee10d016571ee9385f5e43124221d696d3cd15b8  data/sets/development_clean/labels.jsonl
+a410fd3a302abe9de9d79c223cee7a551b5cef14545d482df3cc9997edde5734  data/sets/training/labels.jsonl
+1731b2ee9677a654531921402fcbaaf67f77e3e10dcb78b72e59b55aaf206d86  data/sets/probes/labels.jsonl
+c958602493c40a94d073e4bfa9b2dbb20569b6dc19c1f1ee1fc5421d28fc09a7  data/sets/development/labels.jsonl
+44affb259ff3f980d202b4af7902253326357e62d952280f7e1207837e806f74  data/sets/development_clean/labels.jsonl

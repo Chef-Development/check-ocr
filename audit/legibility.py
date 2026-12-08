@@ -148,7 +148,8 @@ def place(s: strokes.Strokes, ch: str, g: Geometry, warp=True, slant=True):
     top, bottom = hw._metrics(ch, g.x_ratio)
     scale = (top - bottom) * size / max(s.height, 1.0)
     if warp:
-        local = hw.warp(s.segments, max(s.width, s.height), np.random.default_rng(g.warp_seed))
+        # Brief 07's warp: WARP at size 1, whatever the generator's WARP_SCALE is now.
+        local = hw.warp(s.segments, max(s.width, s.height), np.random.default_rng(g.warp_seed), scale=1.0)
     else:
         local = s.segments.astype(np.float32).copy()
     local[..., 1] = s.height - local[..., 1]
@@ -580,7 +581,7 @@ def solid_parts(gray, fill=True, depth=0.75, min_area=2.0):
 
     Thinning turns a loop filled with ink, or a blot, into a line. These parts are where the ink
     reaches deeper than `depth` stroke widths from its edge, grown back to the ink's edge; a part
-    smaller than min_area stroke widths squared is ignored.
+    smaller than min_area stroke widths squared is ignored. The rule is checkgen.strokes.solid_parts.
     """
     mask = strokes.clean(strokes.binarize(gray))
     ys, xs = np.nonzero(mask)
@@ -588,16 +589,8 @@ def solid_parts(gray, fill=True, depth=0.75, min_area=2.0):
     width = mask.sum() / max(1, strokes.thin(mask).sum())
     if fill:
         mask = strokes.fill_pinholes(mask, width)
-    m8 = mask.astype(np.uint8)
-    dist = cv2.distanceTransform(np.pad(m8, 1), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
-    core = (dist > depth * width).astype(np.uint8)
-    if not core.any():
-        return [], width
-    r = max(1, int(round(depth * width)))
-    grown = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) & m8
-    contours, _ = cv2.findContours(grown, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    polys = [c[:, 0, :].astype(np.float32) for c in contours if cv2.contourArea(c) >= min_area * width ** 2]
-    return polys, width
+    # One implementation, shared with the generator since brief 08.
+    return strokes.solid_parts(mask, width, depth, min_area), width
 
 
 def warp_with(segs, extra_points, size, r):

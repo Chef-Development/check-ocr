@@ -1,6 +1,6 @@
 """Error sheets for brief 07 (part 2.3): one row per development check the fixed reading got wrong.
 
-    python -m audit.sheets
+    python -m audit.sheets [--errors E --generate G --out O]   (default: brief 07's run)
 
 For every check in runs/07/eval/errors-D.jsonl and every field it got wrong among the figures, the
 written amount, the routing number and the account number, a row shows the crop the model read
@@ -126,7 +126,7 @@ def row(e, field, photo, steps, traced):
     return out
 
 
-def sheets(rows, name):
+def sheets(rows, name, out=OUT):
     paths = []
     for k in range(0, len(rows), ROWS_PER_SHEET):
         chunk = rows[k:k + ROWS_PER_SHEET]
@@ -138,20 +138,28 @@ def sheets(rows, name):
         for r in chunk:
             sheet.paste(r, (0, y))
             y += r.height
-        path = OUT / f"{name}-{k // ROWS_PER_SHEET + 1}.jpg"
+        path = out / f"{name}-{k // ROWS_PER_SHEET + 1}.jpg"
         sheet.save(path, quality=90)
         paths.append(path)
     return paths
 
 
-def main():
-    errors = [json.loads(line) for line in open(ERRORS)]
+def main(argv=None):
+    import argparse
+    from pathlib import Path
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--errors", type=Path, default=ERRORS)
+    ap.add_argument("--generate", type=Path, default=GEN07)
+    ap.add_argument("--out", type=Path, default=OUT)
+    args = ap.parse_args(argv)
+    out = args.out
+    errors = [json.loads(line) for line in open(args.errors)]
     dev = {r["id"]: r for r in sets.load("development")}
-    steps = ev.steps_by_check(GEN07)
+    steps = ev.steps_by_check(args.generate)
     need = sorted({dev[e["id"]]["unit"]["position"] for e in errors
                    if {"amount_numeric", "amount_written"} & set(e["wrong"])})
     seed, hand_of, donors, variants = tr.load_development(need)
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     rows = {f: [] for f in FIELDS}
     sources = {}
     for e in errors:
@@ -172,8 +180,8 @@ def main():
     written = []
     for f, rs in rows.items():
         if rs:
-            written += sheets(rs, FIELDS[f][0])
-    (OUT / "sources.json").write_text(json.dumps(sources, indent=1))
+            written += sheets(rs, FIELDS[f][0], out)
+    (out / "sources.json").write_text(json.dumps(sources, indent=1))
     print("\n".join(str(p) for p in written))
     return 0
 

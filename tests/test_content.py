@@ -97,12 +97,12 @@ class AmountTests(unittest.TestCase):
 
 
 class DateTests(unittest.TestCase):
-    def test_training_never_uses_evaluation_years(self):
-        self.assertTrue(set(dates.YEARS["training"]).isdisjoint({2026, 2027}))
+    def test_training_draws_every_year_evaluation_only_its_own(self):
+        # Brief 08: training covers 1990 through 2040 with no gap; evaluation stays 2026 and 2027.
         r = rng(TEST_SEED, "dates")
         years = {dates.sample_date(r, "training").year for _ in range(5000)}
-        self.assertTrue(years.isdisjoint({2026, 2027}))
         self.assertEqual(years, set(dates.YEARS["training"]))
+        self.assertEqual({dates.sample_date(r, "evaluation").year for _ in range(500)}, {2026, 2027})
 
     def test_every_format_writes_the_date(self):
         import datetime as dt

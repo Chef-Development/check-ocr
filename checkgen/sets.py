@@ -26,7 +26,8 @@ class Spec:
     mismatch_weights: object = None   # {kind: weight}, or None for an even shuffle of the kinds
     figure_layouts: object = None     # amounts.TRAINING_FIGURE_LAYOUTS, or None for the usual shares
     coined_payee_share: float = 0.0   # share of payees built from random syllables
-    word_marks: bool = False          # keep the small separate marks of CVL words (i dots, t bars)
+    # Brief 08: every set keeps the small separate marks of CVL words (i dots, t bars).
+    word_marks: bool = True
 
     @property
     def half(self) -> str:
@@ -36,7 +37,7 @@ class Spec:
 SETS = {
     "training": Spec("training", 0, None, 13, 0.20, 0.10, "training", 0.0, upside_down_share=0.10,
                      mismatch_weights=TRAINING_MISMATCH_WEIGHTS, figure_layouts=TRAINING_FIGURE_LAYOUTS,
-                     coined_payee_share=0.2, word_marks=True),
+                     coined_payee_share=0.2),
     "calibration": Spec("calibration", 0, 200, 25, 0.05, 0.0, "calibration", 0.10),
     "probes": Spec("calibration", 200, 100, 10, 1.0, 0.0, "calibration", 0.10),
     "test": Spec("test", 0, None, 3, 0.05, 0.0, "test", 0.10),

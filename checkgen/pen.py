@@ -9,6 +9,11 @@ printed lines and patterns show through it.
 The pen is tied to the writing: fitted() thins it to stay under an eighth of
 the smallest capital height on the check, and, down to the finest pen, to keep
 the smallest loop open.
+
+Brief 08: a solid part's centre region is filled on the line canvas, so the
+pen inks it like a stroke (filled, and half a pen width beyond). A dot's
+outline goes on a separate canvas and is inked as it is, at its own size: the
+pen neither grows nor thins it. Neither plays a part in fitting the pen.
 """
 
 import dataclasses
@@ -75,11 +80,23 @@ def draw_segments(canvas: np.ndarray, segments: np.ndarray):
     cv2.polylines(canvas, list(pts), isClosed=False, color=0, thickness=1, lineType=cv2.LINE_8)
 
 
-def ink_alpha(canvas: np.ndarray, pen: Pen, r) -> np.ndarray:
-    """Opacity of the ink at the check's resolution, from a supersampled line canvas."""
+def draw_fills(canvas: np.ndarray, polys):
+    """Fill outlines (check pixels) on a supersampled canvas (0 = ink), with draw_segments' rounding."""
+    pts = [np.round(np.asarray(q) * SS).astype(np.int32) for q in polys if len(q)]
+    if pts:
+        cv2.fillPoly(canvas, pts, color=0, lineType=cv2.LINE_8)
+
+
+def ink_alpha(canvas: np.ndarray, pen: Pen, r, fills: np.ndarray = None) -> np.ndarray:
+    """Opacity of the ink at the check's resolution, from a supersampled line canvas.
+
+    fills: an optional supersampled canvas of filled outlines (0 = ink), inked as they are.
+    """
     dist = cv2.distanceTransform(canvas, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     radius = pen.width_px * SS / 2
     alpha = np.clip(radius + 0.5 - dist, 0, 1).astype(np.float32)
+    if fills is not None:
+        alpha = np.maximum(alpha, (fills == 0).astype(np.float32))
     h, w = canvas.shape[0] // SS, canvas.shape[1] // SS
     alpha = cv2.resize(alpha, (w, h), interpolation=cv2.INTER_AREA)
     if pen.kind == "felt":

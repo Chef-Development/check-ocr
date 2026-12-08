@@ -101,9 +101,9 @@ def tracing(trace: Trace):
         trace.placed.append((line.text, float(x), float(baseline), float(xs), float(ys)))
         return saved["placed"](line, x, baseline, xs, ys)
 
-    def ink_alpha(canvas, pen, r):
+    def ink_alpha(canvas, pen, r, fills=None):
         trace.pen = pen
-        return saved["ink_alpha"](canvas, pen, r)
+        return saved["ink_alpha"](canvas, pen, r, fills)
 
     def photograph(check, r, upside_down_share=None):
         trace.flat = check.copy()

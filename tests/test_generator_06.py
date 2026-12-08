@@ -28,17 +28,16 @@ def fixture_path(name):
 
 
 class TrainingYearTests(unittest.TestCase):
-    def test_training_years_are_1990_to_2025_and_2028_to_2040(self):
-        self.assertEqual(set(dates.YEARS["training"]), set(range(1990, 2026)) | set(range(2028, 2041)))
+    # Brief 08 closes brief 06's gap: training years are 1990 through 2040, 2026 and 2027 included.
+    def test_training_years_are_1990_to_2040(self):
+        self.assertEqual(dates.YEARS["training"], tuple(range(1990, 2041)))
         self.assertEqual(dates.YEARS["evaluation"], (2026, 2027))
 
-    def test_training_draws_every_year_but_2026_and_2027(self):
+    def test_training_draws_every_year_evenly(self):
         r = rng(TEST_SEED, "years06")
         years = collections.Counter(dates.sample_date(r, "training").year for _ in range(20000))
-        self.assertEqual(set(years), set(dates.YEARS["training"]))
-        self.assertNotIn(2026, years)
-        self.assertNotIn(2027, years)
-        self.assertGreater(min(years.values()), 20000 / 49 * 0.7)
+        self.assertEqual(set(years), set(range(1990, 2041)))
+        self.assertGreater(min(years.values()), 20000 / 51 * 0.7)
 
     def test_the_committed_date_fixture_is_unchanged(self):
         committed = json.loads(fixture_path("dates.json").read_text())
@@ -227,10 +226,10 @@ class WordMarkTests(unittest.TestCase):
         a, b = strokes.from_image(img, word=False), strokes.from_image(img, word=False, marks=True)
         self.assertTrue(np.array_equal(a.segments, b.segments))
 
-    def test_only_training_keeps_the_marks(self):
-        self.assertTrue(sets.spec("training").word_marks)
-        for name in EVALUATION_SETS:
-            self.assertFalse(sets.spec(name).word_marks)
+    def test_every_set_keeps_the_marks(self):
+        # Brief 08: cursive words keep their marks in every set, not only in training.
+        for name in ("training",) + tuple(EVALUATION_SETS):
+            self.assertTrue(sets.spec(name).word_marks, name)
 
 
 if __name__ == "__main__":

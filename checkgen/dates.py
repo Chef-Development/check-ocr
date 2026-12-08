@@ -1,9 +1,10 @@
 """Check dates and the ways people write them.
 
 Every format parses under isoDate in node/rules.js, month first. The years
-2026 and 2027 are kept for evaluation; training never draws them. Training
-draws 1990 to 2025 and 2028 to 2040 (brief 06), so the last digits of a year
-carry information and cannot be guessed from a short range. Two formats
+2026 and 2027 are the evaluation years. Training draws every year from 1990
+to 2040 (brief 08; brief 06 left out 2026 and 2027, which taught the model that
+"202" is never followed by 6 or 7), so the last digits of a year carry
+information and cannot be guessed from a short range. Two formats
 (EVALUATION_ONLY_FORMATS) are never used in training; evaluation sets write
 them on a share of their checks, which are marked unseen_format.
 
@@ -23,7 +24,7 @@ FIXTURE_SEED = "date-fixture-public"   # the sealed seed is never used for commi
 FIXTURE_PER_FORMAT = 40
 
 YEARS = {
-    "training": tuple(range(1990, 2026)) + tuple(range(2028, 2041)),
+    "training": tuple(range(1990, 2041)),
     "evaluation": (2026, 2027),
 }
 # The committed fixture keeps the years it was made with, so isoDate (which accepts years up

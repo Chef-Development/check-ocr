@@ -63,7 +63,7 @@ class VersionTests(unittest.TestCase):
 
     def test_warp_with_matches_the_generators_warp(self):
         s = strokes.from_image(eight())
-        a = hw.warp(s.segments, max(s.width, s.height), np.random.default_rng(5))
+        a = hw.warp(s.segments, max(s.width, s.height), np.random.default_rng(5), scale=1.0)   # brief 07's size
         b, extra = L.warp_with(s.segments, [], max(s.width, s.height), np.random.default_rng(5))
         self.assertTrue(np.allclose(a, b, atol=1e-4))
         self.assertEqual(extra, [])

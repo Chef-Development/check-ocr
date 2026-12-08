@@ -318,7 +318,7 @@ class SetTests(unittest.TestCase):
     def test_evaluation_dates_and_training_dates(self):
         r = rng(TEST_SEED, "eval-dates")
         self.assertEqual({dates.sample_date(r, "evaluation").year for _ in range(2000)}, {2026, 2027})
-        self.assertTrue({dates.sample_date(r, "training").year for _ in range(5000)}.isdisjoint({2026, 2027}))
+        self.assertLessEqual({2026, 2027}, {dates.sample_date(r, "training").year for _ in range(5000)})  # brief 08
 
     def test_probes_are_all_mismatched_in_equal_shares(self):
         spec = sets.SETS["probes"]

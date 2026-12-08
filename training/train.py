@@ -4,8 +4,8 @@
 
 Each check gives one example per pass, on one of five tasks (examples.MODES): the full reading,
 locate, or one of three crop readings, whose crops are cut in the loader's workers (crops.py).
-Writes the adapter to models/06/<model>/adapter (and after each pass but the last to
-adapter-pass<N>), and the logs to runs/06/train/<model>/. --units limits the run to the first N
+Writes the adapter to models/<brief>/<model>/adapter (and after each pass but the last to
+adapter-pass<N>), and the logs to runs/<brief>/train/<model>/; --brief defaults to 06. --units limits the run to the first N
 units (default: all).
 --probe-memory N runs N micro-batches of the longest examples at the given batch size, reports the
 peak memory and exits without saving.
@@ -140,6 +140,7 @@ def main():
     ap.add_argument("--batch-size", type=int, default=1)
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--probe-memory", type=int, default=0, metavar="N")
+    ap.add_argument("--brief", default=BRIEF, help="where the adapter and logs go (default 06)")
     args = ap.parse_args()
     s = lora.SETTINGS
     if s["effective_batch"] % args.batch_size:
@@ -152,8 +153,10 @@ def main():
     import transformers
 
     name = MODELS[args.model]
-    out_dir = REPO / "runs" / BRIEF / "train" / args.model
-    adapter_dir = REPO / "models" / BRIEF / args.model / "adapter"
+    out_dir = REPO / "runs" / args.brief / "train" / args.model
+    adapter_dir = REPO / "models" / args.brief / args.model / "adapter"
+    if adapter_dir.exists() and not args.probe_memory:
+        raise SystemExit(f"{adapter_dir} exists: refusing to overwrite it")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     random.seed(s["seed"])
