@@ -5,7 +5,7 @@ import {
 import {
   READING, LOCATE_KEYS, CROP_TASKS, parseBox, readingRects, upsideDown, cutPlan, turned,
 } from './geometry.js';
-import { decode, turn180, toPng, cutPng, dataUrl, sniff } from './images.js';
+import { decode, orient, turn180, toPng, cutPng, dataUrl, sniff } from './images.js';
 
 const TEXT_FIELDS = [
   'routing_number', 'account_number', 'check_number', 'amount_numeric', 'amount_written',
@@ -82,6 +82,60 @@ const STEP_NAMES = {
   full: 'whole-photo', locate: 'locate', full_turned: 'turned whole-photo', locate_turned: 'turned locate',
   micr_crop: 'MICR crop', amount_numeric_crop: 'figures crop', amount_written_crop: 'words crop',
 };
+
+// Everything after the model has answered, as one pure function: the merge, the served fields, both
+// readings of the bank numbers, decision 5 and the decision. readCheck calls it, and so do the
+// replays of recorded readings (deposit-replay.js), so they run the same merge and rules.
+//   fullText: the whole-photo reply served (the turned photo's, when it was turned);
+//   cropTexts: each crop task's reply, or null when there was no box to cut;
+//   boxes: the locate boxes of the photo read (parsed), micr_line null when none was found;
+//   replies: {step: {text, finish, repeated}}, for the problems list (optional).
+export function conclude({ fullText, cropTexts, boxes, replies = {}, accountLengths = {}, today = new Date() }) {
+  // The served fields, both readings of the bank numbers, and decision 5.
+  const full = parseReply(fullText);
+  const [merged, kept] = merge(full, cropTexts);
+  const micr = cropTexts.micr_crop == null ? null : parseReply(cropTexts.micr_crop);
+  const bank = bankReadings(full, micr);
+  const source = bankSource(bank);
+  let beforeRule = null;
+  if (source && merged != null) {
+    beforeRule = Object.fromEntries(BANK_FIELDS.map((name) => [name, merged[name] ?? null]));
+    for (const name of BANK_FIELDS) merged[name] = bank[name][source];
+  }
+  const problems = [];
+  const fields = served(merged, problems);
+  for (const [name, r] of Object.entries(replies)) {
+    if (parseReply(r.text) == null) problems.push(`the ${STEP_NAMES[name]} reply is not a JSON object`);
+    if (r.finish === 'length') problems.push(`the ${STEP_NAMES[name]} reply was cut off at its token limit`);
+    if (r.repeated) problems.push(`the ${STEP_NAMES[name]} reply was stopped for repeating itself`);
+  }
+
+  // The decision: training/reading.py's accept, then decision 9. A whole-photo reply that is not
+  // JSON served nothing, which says nothing about the check: it goes to review, never to reject.
+  const noMicrLine = boxes.micr_line == null;
+  const why = accept(fields, bank, noMicrLine, today);
+  const reject = full == null ? [] : rejectReasons(fields, accountLengths);
+  const decision = outcome(reject, why);
+  const words = (codes) => codes.map((code) => ({ code, text: REASONS[code] }));
+  return {
+    decision,
+    reasons: words(decision === 'reject' ? reject : why),
+    review_reasons: words(why),
+    fields,
+    amounts: { figures_cents: numericCents(fields.amount_numeric), words_cents: writtenCents(fields.amount_written) },
+    bank: {
+      ...bank,
+      served_from: source ?? (kept.routing_number ? 'whole' : 'crop'),
+      rule: source ? `the routing readings differ and only the ${source === 'whole' ? 'whole-photo' : 'crop'} reading passes its check digit` : null,
+      before_rule: beforeRule,
+    },
+    whole_reading_valid: full != null,
+    micr_line_found: !noMicrLine,
+    kept,
+    problems,
+  };
+}
+
 const ms = (t0) => Math.round((performance.now() - t0) * 10) / 10;
 
 // The demo server and the evaluation tool both read checks through this one function.
@@ -113,7 +167,9 @@ export function createReader({ modelUrl, model, timeoutMs = 120_000, accountLeng
   }
 
   // readCheck(image): image is the photo's bytes or a data URL. Report 07's mode D, step for step.
-  return async function readCheck(image, { crops: keepCrops = false, accountLengths: lengths = accountLengths } = {}) {
+  // With photo: true the result also holds the photo as read (`photo`: bytes and type), which is not
+  // JSON: the server stores it and takes it out before answering.
+  return async function readCheck(image, { crops: keepCrops = false, photo: keepPhoto = false, accountLengths: lengths = accountLengths } = {}) {
     const t0 = performance.now();
     const timings = {};
     const replies = {};
@@ -133,16 +189,25 @@ export function createReader({ modelUrl, model, timeoutMs = 120_000, accountLeng
       bytes = Buffer.from(m[2], 'base64');
       photoUrl = image;
     }
-    const type = sniff(bytes);
+    let type = sniff(bytes);
     if (!type) throw Object.assign(new Error('the photo is not a JPEG, PNG or WebP image'), { status: 400 });
-    photoUrl ??= dataUrl(bytes, type);
     let t = performance.now();
     let photo;
+    let orientation;
     try {
+      // Brief 11, decision 9: a photo's EXIF orientation is applied before anything else. The turned
+      // pixels go on as PNG; a photo with no orientation to apply goes as it came.
+      orientation = await orient(bytes);
+      if (orientation.turned) {
+        bytes = orientation.bytes;
+        type = 'image/png';
+        photoUrl = dataUrl(bytes, type);
+      }
       photo = await decode(bytes);
     } catch (err) {
       throw Object.assign(new Error(`the photo cannot be decoded: ${err.message}`), { status: 400 });
     }
+    photoUrl ??= dataUrl(bytes, type);
     timings.decode = ms(t);
     const size = [photo.width, photo.height];
 
@@ -193,46 +258,11 @@ export function createReader({ modelUrl, model, timeoutMs = 120_000, accountLeng
     }
     timings.cut = Math.round(timings.cut * 10) / 10;
 
-    // The served fields, both readings of the bank numbers, and decision 5.
-    const full = parseReply(fullText);
-    const [merged, kept] = merge(full, cropTexts);
-    const micr = cropTexts.micr_crop == null ? null : parseReply(cropTexts.micr_crop);
-    const bank = bankReadings(full, micr);
-    const source = bankSource(bank);
-    let beforeRule = null;
-    if (source && merged != null) {
-      beforeRule = Object.fromEntries(BANK_FIELDS.map((name) => [name, merged[name] ?? null]));
-      for (const name of BANK_FIELDS) merged[name] = bank[name][source];
-    }
-    const problems = [];
-    const fields = served(merged, problems);
-    for (const [name, r] of Object.entries(replies)) {
-      if (parseReply(r.text) == null) problems.push(`the ${STEP_NAMES[name]} reply is not a JSON object`);
-      if (r.finish === 'length') problems.push(`the ${STEP_NAMES[name]} reply was cut off at its token limit`);
-      if (r.repeated) problems.push(`the ${STEP_NAMES[name]} reply was stopped for repeating itself`);
-    }
-
-    // The decision: training/reading.py's accept, then decision 9. A whole-photo reply that is not
-    // JSON served nothing, which says nothing about the check: it goes to review, never to reject.
-    const noMicrLine = boxes.micr_line == null;
-    const why = accept(fields, bank, noMicrLine);
-    const reject = full == null ? [] : rejectReasons(fields, lengths);
-    const decision = outcome(reject, why);
-    const words = (codes) => codes.map((code) => ({ code, text: REASONS[code] }));
+    const concluded = conclude({ fullText, cropTexts, boxes, replies, accountLengths: lengths });
     return {
-      decision,
-      reasons: words(decision === 'reject' ? reject : why),
-      review_reasons: words(why),
-      fields,
-      amounts: { figures_cents: numericCents(fields.amount_numeric), words_cents: writtenCents(fields.amount_written) },
-      bank: {
-        ...bank,
-        served_from: source ?? (kept.routing_number ? 'whole' : 'crop'),
-        rule: source ? `the routing readings differ and only the ${source === 'whole' ? 'whole-photo' : 'crop'} reading passes its check digit` : null,
-        before_rule: beforeRule,
-      },
-      whole_reading_valid: full != null,
-      kept,
+      ...concluded,
+      model,
+      orientation: { exif: orientation.orientation, applied: orientation.turned },
       turned: isUpsideDown,
       turn_rule: turnRule,
       image_size: size,
@@ -246,8 +276,9 @@ export function createReader({ modelUrl, model, timeoutMs = 120_000, accountLeng
       locate_valid: locateValid,
       crops,
       replies: Object.fromEntries(Object.entries(replies).map(([k, r]) => [k, r.text])),
-      problems,
+      problems: concluded.problems,
       timings_ms: { ...timings, total: ms(t0) },
+      ...(keepPhoto ? { photo: { bytes, type } } : {}),
     };
   };
 }

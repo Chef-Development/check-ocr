@@ -8,7 +8,7 @@ Self-hosted check reader. A photo of a check goes in, structured fields come out
 | --- | --- |
 | `briefs/` | One task brief per build session |
 | `reports/` | The report each session writes when it finishes |
-| `node/` | The reader: the three-step reading (`pipeline.js`), geometry (`geometry.js`), images (`images.js`, sharp), the decision (`rules.js`), the server and page (`server.js`, `public/`), and the evaluation tool (`evaluate.js`) |
+| `node/` | The reader: the three-step reading (`pipeline.js`), geometry (`geometry.js`), images (`images.js`, sharp), the decision (`rules.js`); the deposit gate (`deposit.js`) and its store (`store.js`); the server and the deposit page (`server.js`, `public/`); the evaluation tool (`evaluate.js`) and the deposit replay (`deposit-replay.js`) |
 | `serving/` | The model server: the fine-tuned model behind the OpenAI chat-completions API (`server.py`) |
 | `checkgen/` | Check generator: handwriting index (`index.py`), sealed writer splits (`splits.py`), and the synthetic check renderer (`render.py`, see below) |
 | `sets.sha256` | Check count and labels hash of each rendered set (the sets themselves stay private) |
@@ -83,7 +83,7 @@ Nothing under `data/`, `models/`, or `runs/` is committed. Licensed handwriting 
 
 ## Run the reader
 
-Two processes: the model server (Python) and the Node.js layer, which turns, crops, applies the rules and serves the page.
+Two processes: the model server (Python) and the Node.js layer, which turns, crops, applies the rules, runs the deposit gate and serves the deposit page.
 
 ```
 scripts/demo.sh                      # starts both, waits until both answer, prints the page's address; Ctrl-C stops both
@@ -93,8 +93,10 @@ or by hand, in two terminals:
 
 ```
 HSA_ENABLE_DXG_DETECTION=1 python -m serving.server                 # model server on 127.0.0.1:8080
-cd node && MODEL_URL=http://127.0.0.1:8080/v1 npm start              # page and API on 127.0.0.1:3000
+cd node && MODEL_URL=http://127.0.0.1:8080/v1 npm start              # deposit page and API on 127.0.0.1:3000
 ```
+
+Open `http://127.0.0.1:3000`, take or choose a photo of a check (JPEG or PNG), check the form, and submit. Deposits are written under `data/deposits/` (not committed).
 
 Environment:
 
@@ -106,32 +108,68 @@ Environment:
 | `MODEL_URL` | `http://127.0.0.1:8080/v1` | Where the Node.js layer finds an OpenAI-compatible server |
 | `MODEL` | the server's first model | The model id it asks for |
 | `PORT` | `3000` | The Node.js server's port, on 127.0.0.1 |
+| `DEPOSITS_DIR` | `data/deposits` | Where deposits are stored |
+| `ACCOUNT_LENGTHS` | none | A JSON file mapping a routing number to the account lengths that bank uses, e.g. `{"061000052": [10, 12]}`; a listed bank rejects any other length, in the reader and in the form |
+| `READING_MINUTES` | `30` | How long a reading can be submitted after the photo is read |
+| `DEMO_LOGS` | `runs/demo` | Where `scripts/demo.sh` writes the two servers' logs |
 
-`createReader({ modelUrl, accountLengths })` and `readCheck(image, { accountLengths })` take an optional map from a routing number to the account lengths that bank uses; a listed bank rejects any other length. It is empty by default.
+### The deposit (brief 11)
 
-The model server speaks `GET /v1/models` and `POST /v1/chat/completions` (images as data URLs), one request at a time, greedy, with the repeat stop of `training/reading.py`. It ignores `response_format`; the Node.js layer checks every answer.
+The customer uploads a photo, the reader fills the form, the customer corrects it, and the gate in `deposit.js` decides on submit. Every rule runs on the server; the page only shows what the server says, and inserts every text as text.
 
-`POST /api/read` takes the photo as the body (`content-type: image/jpeg`, `image/png` or `image/webp`) or as JSON `{"image": "data:image/...;base64,..."}`:
+- **The form.** Editable: routing number, account number, check number, amount (dollars and cents), date, payee, memo. Read only: the payer's name and address, the bank's name, the photo with the model's boxes, and the three crops.
+- **A field is filled only when the reading stands behind it.** Routing and account: when both readings agree and the number passes the reject rule. Amount: when the figures and the words both parse and agree. The others: what was read (the date only when it is a real date). An empty field always says why, in plain words, with what was read.
+- **Errors** block the submit: the reject rule for routing and account numbers (and the bank's own lengths), an amount that is missing, not dollars and cents, or zero, a date that is missing or not real, an empty payee, a check number that is not digits, and a flag not confirmed.
+- **Flags** are confirmed one by one and hold the deposit for staff: the amounts were read differently or not both read; no signature; the routing or account readings differ, or no number line was found; the routing number, account number or amount submitted differs from the form's starting value, or was typed into an empty field; the reading was not usable. An edit to the date, payee, memo or check number is recorded, not flagged.
+- **A submission ends** refused (HTTP 422, nothing stored), `accepted` (no flag) or `held` (at least one flag).
+- **The photo's EXIF orientation is applied first**: a photo with an orientation tag is turned, and the turned pixels are read, stored and shown, as PNG. A photo with no tag goes as it came.
+
+The API:
+
+| Route | Takes | Gives |
+| --- | --- | --- |
+| `POST /api/read` | the photo as the body (`content-type: image/jpeg`, `image/png` or `image/webp`), or JSON `{"image": "data:image/...;base64,..."}` | `reading_id`, `expires`, `form` (`values`, `empty`: why each empty field is empty, `shown`), `check` (the starting values judged), and `reading` (the reader's full result, below) |
+| `GET /api/readings/<id>/photo` | | the photo as read |
+| `POST /api/validate` | JSON `{"reading_id", "values": {the seven fields}, "confirmations": [flag codes]}` | `status` (what a submit would give: `refused`, `held` or `accepted`), `errors`, `flags`, `edits`; stores nothing |
+| `POST /api/submit` | the same | 422 with the errors, or 201 with `deposit_id`, `status`, `flags`, `edits` |
+
+The server judges a submission against the reading it stored; from the client it takes only the seven values and the confirmations. An unknown or expired reading id is a 404. A reading makes one deposit.
 
 ```
 curl -s --data-binary @check.jpg -H 'content-type: image/jpeg' http://127.0.0.1:3000/api/read
+curl -s -H 'content-type: application/json' http://127.0.0.1:3000/api/submit \
+     -d '{"reading_id": "...", "values": {...}, "confirmations": ["amounts_disagree"]}'
 ```
 
-The JSON holds:
+**The record.** One folder per deposit, `data/deposits/<time>-<random>/`:
+
+| File | Contents |
+| --- | --- |
+| `photo.jpg` / `photo.png` | The photo as read (PNG when its EXIF orientation was applied) |
+| `reading.json` | The reader's result without its crop images |
+| `deposit.json` | `status`, `time`, `adapter`, `reading_id`, `submitted` (the seven values) and `normalized` (digits, cents, ISO date), `edits` (field, old, new), `flags` with `confirmed`, `form_start` (the starting values and why each empty field was empty), and the reader's own decision |
+
+and `data/deposits/index.jsonl`, a line per deposit: id, time, status, amount in cents, flag codes, fields edited, adapter. The company replaces this store (`store.js`) with its own.
+
+**The reader's JSON** (`reading` above):
 
 | Key | Contents |
 | --- | --- |
-| `decision`, `reasons` | `pass`, `review` or `reject`, and the reasons for it, each as a code with a sentence for people. A check is rejected when its served routing or account number cannot be a real one (decision 9: `rejectReasons` in `rules.js`, `reject_reasons` in `training/rules.py`) |
-| `review_reasons` | `training/reading.py`'s `accept`, unchanged ("no MICR line" for its "plain paper"): what would send the check to a person |
+| `decision`, `reasons` | `pass`, `review` or `reject`, and the reasons for it, each as a code with a sentence for people. A check is rejected when its served routing or account number cannot be a real one (decision 9 of brief 10: `rejectReasons` in `rules.js`, `reject_reasons` in `training/rules.py`). The deposit gate does not use it; it stays for a caller with no person in the loop |
+| `review_reasons` | `training/reading.py`'s `accept`, unchanged ("no MICR line" for its "plain paper") |
 | `fields` | The twelve fields as served: strings or null, `signature_present` true or false |
 | `amounts` | The two amounts in cents, as the rules parse them (null when one does not parse) |
 | `bank` | Both readings of the routing, account and check numbers (`whole`, `crop`, `agree`), `served_from`, and the rule that chose the whole photo's reading when only its routing number passes the check digit (`before_rule`: what would have been served without it) |
+| `whole_reading_valid`, `micr_line_found` | Whether the whole-photo reply was a JSON object, and whether locate found the number line |
 | `kept` | Fields where the whole photo's reading stayed, and why (no box, crop reply invalid or null) |
+| `model`, `orientation` | The model id that answered (the adapter's path), and the EXIF orientation and whether it was applied |
 | `turned`, `turn_rule` | Whether the photo was upside down and turned, and which rule decided |
 | `boxes`, `boxes_on_photo` | The model's boxes in thousandths, on the photo and on the turned photo; and in pixels of the photo as sent |
 | `crops` | For each crop: rectangle, shrink factor, size sent, the model's reply, and the crop itself as a PNG data URL |
 | `replies`, `problems` | Every reply as text; replies that were not JSON, cut off or stopped for repeating |
 | `timings_ms`, `seconds` | Milliseconds per step, and the whole request in seconds |
+
+`createReader({ modelUrl, accountLengths })` and `readCheck(image, { accountLengths })` take the same optional map of account lengths. The model server speaks `GET /v1/models` and `POST /v1/chat/completions` (images as data URLs), one request at a time, greedy, with the repeat stop of `training/reading.py`. It ignores `response_format`; the Node.js layer checks every answer.
 
 ## Node.js layer
 
@@ -139,6 +177,7 @@ The JSON holds:
 cd node
 npm test                                            # with a fake model server; no GPU
 node evaluate.js --set development --save-images    # needs the model server: reads the 180 development checks, runs/10/node/
+node deposit-replay.js --today 2026-12-08           # no GPU: recorded readings through the deposit gate, runs/11/replay/
 python -m training.parity10 --replay http://127.0.0.1:8080/v1      # against report 08's Python reading, runs/10/parity/
 python -m training.geometry_fixture                 # rewrites node/test/fixtures/geometry.json after a geometry change
 ```

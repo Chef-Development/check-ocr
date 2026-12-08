@@ -14,6 +14,21 @@ export async function decode(bytes) {
   return { data, width: info.width, height: info.height };
 }
 
+// Brief 11, decision 9: the photo's EXIF orientation, applied. A phone photo held sideways is stored
+// sideways with a tag that says so; the turned pixels are what is read, stored and shown, as PNG.
+// A photo with no tag, or with tag 1 (nothing to turn), is returned as it came.
+export async function orient(bytes) {
+  const { orientation = null } = await sharp(bytes, { failOn: 'error' }).metadata();
+  if (orientation == null || orientation === 1) return { bytes, orientation, turned: false };
+  const { data, info } = await sharp(bytes, { failOn: 'error', autoOrient: true })
+    .removeAlpha()
+    .toColourspace('srgb')
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const png = await toPng({ data, width: info.width, height: info.height });
+  return { bytes: png, orientation, turned: true };
+}
+
 const fromRaw = (img) => sharp(img.data, { raw: { width: img.width, height: img.height, channels: 3 } });
 
 // The photo turned by 180 degrees (an exact reordering of the pixels).

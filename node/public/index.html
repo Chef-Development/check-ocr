@@ -2,234 +2,130 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Check reader</title>
+<title>Deposit a check</title>
 <style>
   :root {
     color-scheme: light dark;
-    --fg: #1b1b1f; --muted: #6b6b76; --line: #dcdce2; --bg: #f6f6f8; --card: #fff;
-    --ok: #1a7f37; --ok-bg: #e6f4ea; --warn: #9a4b00; --warn-bg: #fff1dc; --bad: #b3261e; --bad-bg: #fde7e6; --box: #2f6fdf;
+    --fg: #1b1b1f; --muted: #5f5f6b; --line: #d6d6de; --bg: #f6f6f8; --card: #fff; --field: #fff;
+    --ok: #1a7f37; --ok-bg: #e6f4ea; --warn: #8a4300; --warn-bg: #fff1dc; --warn-line: #e8a33d;
+    --bad: #b3261e; --bad-bg: #fde7e6; --note-bg: #eef1f7; --box: #2f6fdf; --accent: #1f5fd1;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --fg: #ececf1; --muted: #9a9aa6; --line: #33333b; --bg: #111114; --card: #1b1b20;
-      --ok: #56d37c; --ok-bg: #12301c; --warn: #ffb866; --warn-bg: #3a2608; --bad: #ff8a80; --bad-bg: #3d1210; --box: #7aa7ff;
+      --fg: #ececf1; --muted: #a2a2ae; --line: #3a3a44; --bg: #111114; --card: #1b1b20; --field: #23232a;
+      --ok: #56d37c; --ok-bg: #12301c; --warn: #ffbf73; --warn-bg: #36240a; --warn-line: #a86a1c;
+      --bad: #ff8a80; --bad-bg: #3d1210; --note-bg: #1f2430; --box: #7aa7ff; --accent: #7aa7ff;
     }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
-  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 64px; }
   h1 { font-size: 1.5rem; margin: 0 0 4px; }
-  h2 { font-size: 1.05rem; margin: 28px 0 8px; }
+  h2 { font-size: 1.1rem; margin: 0 0 12px; }
+  h3 { font-size: 1rem; margin: 20px 0 8px; }
   .muted { color: var(--muted); }
-  p.muted { margin: 0 0 20px; }
-  #drop {
-    display: block; padding: 28px 20px; text-align: center; cursor: pointer;
-    background: var(--card); border: 2px dashed var(--line); border-radius: 12px;
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  [hidden] { display: none !important; }
+
+  #pick { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .button {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 10px 18px;
+    border-radius: 10px; border: 1px solid var(--accent); background: var(--accent); color: #fff;
+    font: inherit; font-weight: 600; cursor: pointer;
   }
-  #drop.over, #drop:focus-within { border-color: var(--fg); }
-  #status { margin: 16px 0 0; }
-  #verdict { margin-top: 20px; padding: 14px 16px; border-radius: 12px; }
-  #verdict.pass { background: var(--ok-bg); color: var(--ok); }
-  #verdict.review { background: var(--warn-bg); color: var(--warn); }
-  #verdict.reject { background: var(--bad-bg); color: var(--bad); border: 2px solid var(--bad); }
-  #verdict .also { margin-top: 8px; font-size: 0.9rem; opacity: 0.85; }
-  #verdict strong { font-size: 1.15rem; }
-  #verdict ul { margin: 6px 0 0; padding-left: 20px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { padding: 9px 14px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
-  tr:first-child th, tr:first-child td { border-top: 0; }
-  thead th { color: var(--muted); font-weight: 500; font-size: 0.9rem; }
-  tbody th { width: 30%; font-weight: 500; color: var(--muted); }
-  td { overflow-wrap: anywhere; white-space: pre-line; }
-  td.empty { color: var(--muted); }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .flag { color: var(--warn); }
-  .amounts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .amounts .card { padding: 12px 14px; }
-  .amounts .value { font-size: 1.1rem; margin: 2px 0; overflow-wrap: anywhere; }
-  .crop { padding: 12px 14px; margin-bottom: 10px; }
-  .crop img { display: block; max-width: 100%; margin: 6px 0; border: 1px solid var(--line); image-rendering: auto; }
-  .crop code { overflow-wrap: anywhere; }
-  #photo { position: relative; }
-  #photo img { display: block; width: 100%; image-orientation: none; }
-  #photo svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .button.secondary { background: transparent; color: var(--accent); }
+  .button:disabled { background: var(--line); border-color: var(--line); color: var(--muted); cursor: not-allowed; }
+  .button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #status { margin: 14px 0 0; }
+  #status.bad { color: var(--bad); }
+
+  #deposit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; margin-top: 20px; align-items: start; }
+  @media (max-width: 760px) { #deposit { grid-template-columns: 1fr; } #side { order: -1; } }
+
+  .field { padding: 12px 0; border-top: 1px solid var(--line); }
+  .field:first-of-type { border-top: 0; padding-top: 0; }
+  .field label { display: block; font-weight: 600; }
+  .field .hint { font-size: 0.9rem; color: var(--muted); }
+  .field input {
+    display: block; width: 100%; margin-top: 6px; min-height: 44px; padding: 8px 10px; font: inherit;
+    color: var(--fg); background: var(--field); border: 1px solid var(--line); border-radius: 8px;
+  }
+  .field input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.02em; }
+  .field.has-error input { border-color: var(--bad); border-width: 2px; }
+  .field.has-flag input { border-color: var(--warn-line); border-width: 2px; }
+  .why { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--note-bg); font-size: 0.95rem; }
+  .error { margin-top: 6px; color: var(--bad); font-weight: 600; font-size: 0.95rem; }
+  .flag {
+    margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn);
+    border-left: 4px solid var(--warn-line); font-size: 0.95rem;
+  }
+  .flag label { display: flex; gap: 10px; align-items: flex-start; margin-top: 6px; font-weight: 600; cursor: pointer; }
+  .flag input[type=checkbox] { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--warn-line); }
+
+  #general:empty { display: none; }
+  #general { margin-top: 12px; }
+  #submit-row { margin-top: 18px; }
+  #submit { width: 100%; }
+  #todo { margin-top: 8px; font-size: 0.95rem; }
+
+  dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+  #photo { position: relative; margin-top: 8px; }
+  #photo img { display: block; width: 100%; border-radius: 8px; image-orientation: none; }
+  #photo svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #photo rect { fill: none; stroke: var(--box); stroke-width: 3; vector-effect: non-scaling-stroke; }
-  #problems { margin: 8px 0 0; font-size: 0.9rem; }
-  details { margin-top: 24px; }
-  @media (max-width: 600px) { .amounts { grid-template-columns: 1fr; } }
+  .crop { margin-top: 12px; }
+  .crop img { display: block; max-width: 100%; margin: 4px 0; border: 1px solid var(--line); border-radius: 4px; }
+  .crop .said { font-size: 0.9rem; color: var(--muted); overflow-wrap: anywhere; }
+
+  #done { margin-top: 20px; }
+  #done.accepted { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+  #done.held { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-line); }
+  #done strong { font-size: 1.15rem; }
+  #done ul { margin: 6px 0 0; padding-left: 20px; }
 </style>
 
 <main>
-  <h1>Check reader</h1>
-  <p class="muted">Runs on this machine; the photo is not sent anywhere else. A model fine-tuned on synthetic checks reads it, and simple rules decide whether it can pass without a person.</p>
+  <h1>Deposit a check</h1>
+  <p class="muted">Take a photo of the front of your check on a plain, dark surface, with all four corners in view. We read it and fill in the form; you check every field against the check before you submit.</p>
 
-  <label id="drop">
-    Drop a check photo here, or click to choose one
-    <input id="file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
-  </label>
-  <p id="status" class="muted" role="status"></p>
-
-  <div id="result" hidden>
-    <div id="verdict"></div>
-    <ul id="problems" class="muted"></ul>
-
-    <h2>Fields</h2>
-    <div class="card"><table id="fields"><tbody></tbody></table></div>
-
-    <h2>The two amounts</h2>
-    <div class="amounts">
-      <div class="card"><div class="muted">In figures</div><div class="value" id="figures"></div><div class="muted" id="figures-cents"></div></div>
-      <div class="card"><div class="muted">In words</div><div class="value" id="words"></div><div class="muted" id="words-cents"></div></div>
+  <section id="start">
+    <div id="pick">
+      <label class="button">Take a photo
+        <input id="camera" type="file" accept="image/jpeg,image/png" capture="environment" hidden>
+      </label>
+      <label class="button secondary">Choose a photo
+        <input id="file" type="file" accept="image/jpeg,image/png" hidden>
+      </label>
     </div>
+    <p id="status" class="muted" role="status" aria-live="polite"></p>
+  </section>
 
-    <h2>The bank numbers, read twice</h2>
-    <div class="card"><table id="bank">
-      <thead><tr><th></th><th>Whole photo</th><th>Close-up of the number line</th><th>Served</th></tr></thead>
-      <tbody></tbody>
-    </table></div>
-    <p id="bank-note" class="muted"></p>
+  <div id="deposit" hidden>
+    <form id="form" class="card" novalidate>
+      <h2>Check the details</h2>
+      <p class="muted">Compare each field with your check and correct anything that is wrong.</p>
+      <div id="fields"></div>
+      <div id="general"></div>
+      <div id="submit-row">
+        <button id="submit" class="button" type="submit" disabled>Submit deposit</button>
+        <p id="todo" class="muted" aria-live="polite"></p>
+      </div>
+    </form>
 
-    <h2>What the model read</h2>
-    <div id="crops"></div>
-
-    <h2>The photo</h2>
-    <p class="muted" id="photo-note"></p>
-    <div id="photo" class="card"><img alt="The check photo as uploaded"><svg preserveAspectRatio="none"></svg></div>
-
-    <details>
-      <summary>Time per step</summary>
-      <div class="card"><table id="timings"><tbody></tbody></table></div>
-    </details>
+    <aside id="side" class="card">
+      <h2>Your check</h2>
+      <dl id="shown"></dl>
+      <div id="photo"><img alt="The photo of your check"><svg preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <p class="muted" id="photo-note"></p>
+      <h3>What we read up close</h3>
+      <div id="crops"></div>
+    </aside>
   </div>
+
+  <section id="done" class="card" hidden role="status" aria-live="polite"></section>
 </main>
 
-<script>
-  const LABELS = {
-    routing_number: 'Routing number', account_number: 'Account number', check_number: 'Check number',
-    amount_numeric: 'Amount in figures', amount_written: 'Amount in words', date: 'Date', payee: 'Pay to',
-    payer_name: 'Payer', payer_address: 'Payer address', bank_name: 'Bank', memo: 'Memo',
-    signature_present: 'Signature',
-  };
-  const CROPS = {
-    micr_crop: 'The line of bank numbers', amount_numeric_crop: 'The amount in figures', amount_written_crop: 'The amount in words',
-  };
-  const STEPS = {
-    decode: 'Decode the photo', full: 'Read the whole photo', locate: 'Find the number line and the amounts',
-    turn: 'Turn the photo', full_turned: 'Read the turned photo', locate_turned: 'Find them on the turned photo',
-    cut: 'Cut and scale the close-ups', micr_crop: 'Read the number line', amount_numeric_crop: 'Read the figures',
-    amount_written_crop: 'Read the words', total: 'Total',
-  };
-  const $ = (id) => document.getElementById(id);
-  const el = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: className ?? '' });
-  const row = (...cells) => { const tr = document.createElement('tr'); tr.append(...cells); return tr; };
-  const dollars = (cents) => cents == null ? 'does not read as an amount'
-    : `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  let photoUrl = null;
-
-  function render(r) {
-    const verdict = $('verdict');
-    verdict.className = r.decision;
-    const list = el('ul');
-    list.append(...r.reasons.map((x) => el('li', x.text)));
-    const title = { pass: 'Passes', review: 'Goes to a person for review', reject: 'Rejected: the bank numbers cannot be real' }[r.decision];
-    verdict.replaceChildren(
-      el('strong', title),
-      r.decision === 'pass'
-        ? el('div', 'Routing check digit, both readings of the bank numbers, both amounts, the date, the payee and the signature all agree.')
-        : list,
-    );
-    if (r.decision === 'reject') {
-      verdict.append(el('div', 'A rejected check is not sent to a person.', 'also'));
-      const others = r.review_reasons.filter((x) => !r.reasons.some((y) => y.text === x.text));
-      if (others.length) verdict.append(el('div', `Also found: ${others.map((x) => x.text).join(' ')}`, 'also'));
-    }
-    $('problems').replaceChildren(...r.problems.map((p) => el('li', p)));
-
-    const flagged = new Set([...r.reasons, ...r.review_reasons].flatMap((x) => (x.code.startsWith('routing number') ? ['routing_number']
-      : x.code.startsWith('account number') ? ['account_number'] : null) ?? ({
-      'routing check': ['routing_number'], 'routing_number readings differ': ['routing_number'],
-      'account_number readings differ': ['account_number'], 'amount does not parse': ['amount_numeric', 'amount_written'],
-      'amounts disagree': ['amount_numeric', 'amount_written'], date: ['date'], payee: ['payee'], signature: ['signature_present'],
-    })[x.code] ?? []));
-    $('fields').tBodies[0].replaceChildren(...Object.entries(LABELS).map(([name, label]) => {
-      const v = r.fields[name];
-      const shown = name === 'signature_present' ? (v === true ? 'Present' : v === false ? 'Not found' : null) : v;
-      const cell = el('td', shown ?? 'Not read', shown == null ? 'empty' : '');
-      if (flagged.has(name)) cell.append(el('div', 'see above', 'flag'));
-      return row(el('th', label), cell);
-    }));
-
-    $('figures').textContent = r.fields.amount_numeric ?? 'Not read';
-    $('words').textContent = r.fields.amount_written ?? 'Not read';
-    $('figures-cents').textContent = dollars(r.amounts.figures_cents);
-    $('words-cents').textContent = dollars(r.amounts.words_cents);
-
-    $('bank').tBodies[0].replaceChildren(...['routing_number', 'account_number', 'check_number'].map((name) => {
-      const b = r.bank[name];
-      const same = el('td', r.fields[name] ?? 'Not read', 'mono');
-      if (!b.agree) same.append(el('div', 'readings differ', 'flag'));
-      return row(el('th', LABELS[name]), el('td', b.whole ?? '—', 'mono'), el('td', b.crop ?? '—', 'mono'), same);
-    }));
-    $('bank-note').textContent = r.bank.rule
-      ? `Served from the ${r.bank.served_from === 'whole' ? 'whole photo' : 'close-up'}: ${r.bank.rule}.`
-      : `Served from the ${r.bank.served_from === 'whole' ? 'whole photo (there was no close-up reading)' : 'close-up'}.`;
-
-    $('crops').replaceChildren(...Object.entries(CROPS).map(([task, title]) => {
-      const c = r.crops[task];
-      const box = el('div', '', 'card crop');
-      box.append(el('div', title));
-      if (!c.image) {
-        box.append(el('div', 'Not read: the model found no box for it, so the whole-photo reading is used.', 'muted'));
-        return box;
-      }
-      const img = Object.assign(document.createElement('img'), { src: c.image, alt: title });
-      const note = c.shrink == null ? 'margins cut to the bare box, which still touches the other amount'
-        : c.shrink < 1 ? `margins cut to ${c.shrink * 100}% to keep the other amount out` : 'full margins';
-      box.append(img, el('div', `${c.size[0]} × ${c.size[1]} pixels, ${note}. The model answered:`, 'muted'), el('code', c.reply));
-      return box;
-    }));
-
-    $('photo-note').textContent = r.turned
-      ? 'The photo was upside down, so it was turned and read again. Boxes are where the model found each part.'
-      : 'Boxes are where the model found the number line and the two amounts.';
-    const svg = document.querySelector('#photo svg');
-    svg.setAttribute('viewBox', `0 0 ${r.image_size[0]} ${r.image_size[1]}`);
-    svg.replaceChildren(...Object.values(r.boxes_on_photo).filter(Boolean).map(([x0, y0, x1, y1]) => {
-      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      for (const [k, v] of Object.entries({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 })) rect.setAttribute(k, v);
-      return rect;
-    }));
-    document.querySelector('#photo img').src = photoUrl;
-
-    $('timings').tBodies[0].replaceChildren(...Object.entries(STEPS).filter(([k]) => k in r.timings_ms)
-      .map(([k, name]) => row(el('th', name), el('td', `${(r.timings_ms[k] / 1000).toFixed(2)} s`))));
-    $('status').textContent = `Read in ${r.seconds.toFixed(1)} seconds.`;
-    $('result').hidden = false;
-  }
-
-  async function read(file) {
-    if (!file) return;
-    $('result').hidden = true;
-    $('status').textContent = 'Reading the check… (about five to ten seconds)';
-    if (photoUrl) URL.revokeObjectURL(photoUrl);
-    photoUrl = URL.createObjectURL(file);
-    try {
-      const res = await fetch('/api/read', {
-        method: 'POST', headers: { 'content-type': file.type.startsWith('image/') ? file.type : 'image/unknown' }, body: file,
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error);
-      render(body);
-    } catch (err) {
-      $('status').textContent = `Could not read the check: ${err.message}`;
-    }
-  }
-
-  const drop = $('drop');
-  $('file').addEventListener('change', (e) => read(e.target.files[0]));
-  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
-  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); read(e.dataTransfer.files[0]); });
-</script>
+<script src="/app.js"></script>
 </html>

@@ -18,6 +18,9 @@ test('an upright photo: whole photo, locate, three crops, and a pass', async (t)
   assert.deepEqual(result.reasons, []);
   assert.deepEqual(result.fields, GOOD);
   assert.equal(result.turned, false);
+  assert.equal(result.micr_line_found, true);
+  assert.equal(result.model, 'stub-model');
+  assert.deepEqual(result.orientation, { exif: null, applied: false });
   assert.equal(result.bank.served_from, 'crop');
   assert.deepEqual(Object.keys(result.timings_ms).sort(),
     ['amount_numeric_crop', 'amount_written_crop', 'cut', 'decode', 'full', 'locate', 'micr_crop', 'total']);
@@ -113,6 +116,7 @@ test('a locate reply that is not JSON: no crops, and no MICR line means review',
   assert.deepEqual(tasks(requests), ['full', 'locate']);
   assert.equal(result.decision, 'review');
   assert.equal(result.locate_valid, false);
+  assert.equal(result.micr_line_found, false);
   assert.deepEqual(result.reasons.map((r) => r.code), ['no MICR line', 'routing_number readings differ',
     'account_number readings differ']);
 });

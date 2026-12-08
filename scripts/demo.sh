@@ -4,13 +4,14 @@
 #
 #   scripts/demo.sh
 #
-# Environment: CHECK_ADAPTER (default models/08/qwen3-vl-2b/adapter), CHECK_MODEL_PORT (8080), PORT (3000).
+# Environment: CHECK_ADAPTER (default models/08/qwen3-vl-2b/adapter), CHECK_MODEL_PORT (8080), PORT (3000),
+# DEMO_LOGS (runs/demo); the Node.js server also reads DEPOSITS_DIR, ACCOUNT_LENGTHS and READING_MINUTES.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL_PORT="${CHECK_MODEL_PORT:-8080}"
 PORT="${PORT:-3000}"
-LOGS="$REPO/runs/10/demo"
+LOGS="${DEMO_LOGS:-$REPO/runs/demo}"
 mkdir -p "$LOGS"
 
 pids=()
@@ -54,7 +55,7 @@ wait_for() {  # name, url, seconds
 wait_for "the Node.js server" "http://127.0.0.1:$PORT/" 30
 wait_for "the model server" "http://127.0.0.1:$MODEL_PORT/v1/models" 300
 
-echo "ready: http://127.0.0.1:$PORT  (model: $(curl -s "http://127.0.0.1:$MODEL_PORT/v1/models" | "$REPO/.venv/bin/python" -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])' 2>/dev/null || echo '?'))"
+echo "deposit page ready: http://127.0.0.1:$PORT  (model: $(curl -s "http://127.0.0.1:$MODEL_PORT/v1/models" | "$REPO/.venv/bin/python" -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])' 2>/dev/null || echo '?'))"
 echo "press Ctrl-C to stop both"
 wait -n "${pids[@]}" || true
 echo "a server exited; see $LOGS" >&2
